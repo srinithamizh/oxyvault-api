@@ -1,12 +1,13 @@
 package in.srinithamizh.oxyvault.controller;
 
 import in.srinithamizh.oxyvault.dto.TransactionRequest;
+import in.srinithamizh.oxyvault.enums.CategoryType;
 import in.srinithamizh.oxyvault.dto.TransactionResponse;
 import in.srinithamizh.oxyvault.security.UserPrincipal;
 import in.srinithamizh.oxyvault.service.TransactionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
+import in.srinithamizh.oxyvault.dto.TransactionPage;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,11 +24,12 @@ public class TransactionController {
     private final TransactionService transactionService;
 
     @GetMapping
-    public Page<TransactionResponse> getTransactions(
+    public TransactionPage getTransactions(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) UUID sourceId,
             @RequestParam(required = false) UUID paymentId,
             @RequestParam(required = false) UUID categoryId,
+            @RequestParam(required = false) CategoryType type,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "0") int page,
@@ -43,7 +45,7 @@ public class TransactionController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before or equal to 'to'");
         }
         return transactionService.getTransactions(
-                principal.getId(), sourceId, paymentId, categoryId, from, to, page, size
+                principal.getId(), sourceId, paymentId, categoryId, type, from, to, page, size
         );
     }
 

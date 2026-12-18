@@ -2,6 +2,7 @@ package in.srinithamizh.oxyvault.dto;
 
 import in.srinithamizh.oxyvault.enums.AccountType;
 import in.srinithamizh.oxyvault.enums.SourceType;
+import in.srinithamizh.oxyvault.enums.LoanDirection;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -37,6 +38,7 @@ public record SourceRequest(
         BigDecimal emi,
 
         @DecimalMin(value = "0.00", message = "Interest rate cannot be negative")
-        BigDecimal interestRate
+        BigDecimal interestRate,
+        LoanDirection direction
 ) {
 }

@@ -11,5 +11,7 @@ public interface PaymentMethodRepository extends JpaRepository<PaymentMethod, UU
 
     List<PaymentMethod> findAllByUserIdOrderByNameAsc(UUID userId);
 
+    Optional<PaymentMethod> findFirstByUserIdAndNameIgnoreCase(UUID userId, String name);
+
     Optional<PaymentMethod> findByIdAndUserId(UUID id, UUID userId);
 }

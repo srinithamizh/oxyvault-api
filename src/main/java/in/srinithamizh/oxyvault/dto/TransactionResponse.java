@@ -16,6 +16,9 @@ public record TransactionResponse(
         Currency currency,
         String additionalInfo,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        UUID loanId,
+        BigDecimal loanInterest,
+        in.srinithamizh.oxyvault.enums.DebitKind investmentKind
 ) {
 }

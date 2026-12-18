@@ -58,6 +58,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             String username = claims.getSubject();
             if (username == null) {
+                log.debug("Rejected JWT reason=missingSubject");
                 return;
             }
 
@@ -65,7 +66,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             UserPrincipal principal = userDetailsService.loadByUsername(username);
 
             if (!jwtService.isTokenVersionCurrent(claims, principal)) {
-                log.debug("Rejected JWT for '{}': token version is no longer current", username);
+                log.debug("Rejected JWT reason=revoked");
                 return;
             }
 
@@ -77,7 +78,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             SecurityContextHolder.getContext().setAuthentication(authentication);
 
         } catch (JwtException | IllegalArgumentException | UsernameNotFoundException e) {
-            log.debug("Rejected JWT: {}", e.getMessage());
+            log.debug("Rejected JWT reason={}", e.getClass().getSimpleName());
         }
     }
 }

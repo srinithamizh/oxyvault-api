@@ -21,8 +21,9 @@ public class SourceController {
     private final SourceService sourceService;
 
     @GetMapping
-    public List<SourceResponse> getSources(@AuthenticationPrincipal UserPrincipal principal) {
-        return sourceService.getSources(principal.getId());
+    public List<SourceResponse> getSources(@AuthenticationPrincipal UserPrincipal principal,
+                                           @RequestParam(defaultValue = "false") boolean includeArchived) {
+        return sourceService.getSources(principal.getId(), includeArchived);
     }
 
     @PostMapping

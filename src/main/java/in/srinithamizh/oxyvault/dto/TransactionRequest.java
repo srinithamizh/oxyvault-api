@@ -23,7 +23,6 @@ public record TransactionRequest(
         @NotNull(message = "Source is required")
         UUID sourceId,
 
-        @NotNull(message = "Payment is required")
         UUID paymentId,
 
         @NotNull(message = "Category is required")

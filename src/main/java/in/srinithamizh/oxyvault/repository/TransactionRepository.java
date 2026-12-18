@@ -1,7 +1,10 @@
 package in.srinithamizh.oxyvault.repository;
 
 import in.srinithamizh.oxyvault.entity.Transaction;
+import in.srinithamizh.oxyvault.dto.Dashboard;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -15,6 +18,15 @@ import java.util.UUID;
 
 public interface TransactionRepository
         extends JpaRepository<Transaction, UUID>, JpaSpecificationExecutor<Transaction> {
+
+    @Query("""
+            select t.id, t.createdAt, t.description, t.amount, c.id, c.name, c.type, s.name, t.loanId, t.loanInterest, l.kind
+            from Transaction t join t.category c join t.source s
+            left join Loan l on l.id = t.loanId and l.userId = t.user.id
+            where t.user.id = :userId and t.createdAt >= :start and t.createdAt < :end
+            order by t.createdAt desc, t.id desc
+            """)
+    List<Dashboard.Entry> dashboardEntries(UUID userId, Instant start, Instant end);
 
     Optional<Transaction> findByIdAndUserId(UUID id, UUID userId);
 

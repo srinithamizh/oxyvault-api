@@ -12,12 +12,14 @@ import in.srinithamizh.oxyvault.repository.CategoryRepository;
 import in.srinithamizh.oxyvault.repository.TransactionRepository;
 import in.srinithamizh.oxyvault.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CategoryService {
@@ -31,6 +33,7 @@ public class CategoryService {
         List<Category> categories = type == null
                 ? categoryRepository.findAllByUserIdOrderByNameAsc(userId)
                 : categoryRepository.findAllByUserIdAndTypeOrderByNameAsc(userId, type);
+        log.debug("Listed categories count={} typeFilter={}", categories.size(), type != null);
         return categories.stream()
                 .map(CategoryService::toResponse)
                 .toList();
@@ -45,7 +48,9 @@ public class CategoryService {
                 .user(user)
                 .type(request.type())
                 .build();
-        return toResponse(categoryRepository.save(category));
+        var saved = categoryRepository.save(category);
+        log.info("Created category id={} for user id={}", saved.getId(), userId);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -58,6 +63,7 @@ public class CategoryService {
         }
         category.setName(request.name().trim());
         category.setType(request.type());
+        log.info("Updated category id={} for user id={}", categoryId, userId);
         return toResponse(category);
     }
 
@@ -71,6 +77,7 @@ public class CategoryService {
             );
         }
         categoryRepository.delete(category);
+        log.info("Deleted category id={} for user id={}", categoryId, userId);
     }
 
     private Category findOwnedCategory(UUID userId, UUID categoryId) {

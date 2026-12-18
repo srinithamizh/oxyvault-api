@@ -2,6 +2,8 @@ package in.srinithamizh.oxyvault.entity;
 
 import in.srinithamizh.oxyvault.enums.AccountType;
 import in.srinithamizh.oxyvault.enums.SourceType;
+import in.srinithamizh.oxyvault.enums.LoanDirection;
+import java.time.Instant;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -53,4 +55,17 @@ public class Source {
 
     @Column(name = "interest_rate", precision = 7, scale = 4)
     private BigDecimal interestRate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 10)
+    private LoanDirection direction;
+
+    private Instant settledAt;
+
+    public void requireActive() {
+        if (type == SourceType.LOAN || settledAt != null) {
+            throw new in.srinithamizh.oxyvault.exception.TransactionReferenceConflictException(
+                    "Legacy loan accounts are read-only.");
+        }
+    }
 }

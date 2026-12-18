@@ -1,6 +1,12 @@
 package in.srinithamizh.oxyvault;
 
 import com.jayway.jsonpath.JsonPath;
+import in.srinithamizh.oxyvault.entity.Source;
+import in.srinithamizh.oxyvault.enums.SourceType;
+import in.srinithamizh.oxyvault.repository.SourceRepository;
+import in.srinithamizh.oxyvault.repository.UserRepository;
+import in.srinithamizh.oxyvault.service.LegacyLoanImport;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -108,6 +114,29 @@ class SourceIntegrationTest {
     }
 
     @Test
+    void importsExistingLoansOnlyOnceWithoutReplayingCashFlow(@Autowired UserRepository users,
+            @Autowired SourceRepository sources, @Autowired LegacyLoanImport importer) throws Exception {
+        String username = uniqueName();
+        String auth = "Bearer " + registerAndLogin(username);
+        var old = sources.save(Source.builder().user(users.findByUsername(username).orElseThrow())
+                .type(SourceType.LOAN).name("Existing loan").balance(new BigDecimal("24000")).build());
+        importer.run(null);
+        importer.run(null);
+        mockMvc.perform(get("/loans").header("Authorization", auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].outstanding").value(24000))
+                .andExpect(jsonPath("$[0].legacySourceId").value(old.getId().toString()));
+        mockMvc.perform(get("/transactions").header("Authorization", auth))
+                .andExpect(jsonPath("$.page.totalElements").value(0));
+        mockMvc.perform(get("/sources").header("Authorization", auth)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/sources?includeArchived=true").header("Authorization", auth))
+                .andExpect(jsonPath("$[0].name").value("Existing loan"));
+        mockMvc.perform(post("/sources").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"type\":\"loan\",\"name\":\"New loan\",\"balance\":400}"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
     void usersCannotAccessAnotherUsersSources() throws Exception {
         String ownerToken = registerAndLogin(uniqueName());
         String otherToken = registerAndLogin(uniqueName());
@@ -115,12 +144,10 @@ class SourceIntegrationTest {
                         .header("Authorization", "Bearer " + ownerToken)
                         .contentType(APPLICATION_JSON)
                         .content("""
-                                {"type":"loan","name":"Home Loan","provider":"SBI",
-                                 "emi":32400,"interestRate":8.5,"balance":1842000}
+                                {"type":"bank","name":"Savings","balance":1842000}
                                 """))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.provider").value("SBI"))
-                .andExpect(jsonPath("$.interestRate").value(8.5))
+                .andExpect(jsonPath("$.name").value("Savings"))
                 .andReturn().getResponse().getContentAsString();
         String sourceId = JsonPath.read(created, "$.id");
 

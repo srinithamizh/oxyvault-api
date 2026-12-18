@@ -13,6 +13,8 @@ import java.util.UUID;
 
 public interface SourceRepository extends JpaRepository<Source, UUID> {
 
+    List<Source> findByType(in.srinithamizh.oxyvault.enums.SourceType type);
+
     List<Source> findAllByUserIdOrderByNameAsc(UUID userId);
 
     Optional<Source> findByIdAndUserId(UUID id, UUID userId);

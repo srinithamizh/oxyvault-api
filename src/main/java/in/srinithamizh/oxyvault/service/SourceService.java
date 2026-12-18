@@ -17,6 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.UUID;
+import in.srinithamizh.oxyvault.enums.LoanDirection;
+import in.srinithamizh.oxyvault.enums.SourceType;
+
 
 @Service
 @RequiredArgsConstructor
@@ -28,8 +31,9 @@ public class SourceService {
     private final UserRepository userRepository;
 
     @Transactional(readOnly = true)
-    public List<SourceResponse> getSources(UUID userId) {
+    public List<SourceResponse> getSources(UUID userId, boolean includeArchived) {
         return sourceRepository.findAllByUserIdOrderByNameAsc(userId).stream()
+                .filter(source -> includeArchived || source.getType() != SourceType.LOAN)
                 .map(SourceService::toResponse)
                 .toList();
     }
@@ -47,6 +51,7 @@ public class SourceService {
     @Transactional
     public SourceResponse updateSource(UUID userId, UUID sourceId, SourceRequest request) {
         Source source = findOwnedSource(userId, sourceId);
+        source.requireActive();
         applyRequest(source, request);
         log.info("Updated source id={} type={} for user id={}", sourceId, source.getType(), userId);
         return toResponse(source);
@@ -55,6 +60,7 @@ public class SourceService {
     @Transactional
     public void deleteSource(UUID userId, UUID sourceId) {
         Source source = findOwnedSource(userId, sourceId);
+        source.requireActive();
         if (transactionRepository.existsBySourceId(sourceId)) {
             throw new TransactionReferenceConflictException(
                     "You can't delete this source because it is recorded in a transaction. "
@@ -79,6 +85,9 @@ public class SourceService {
     }
 
     private static void applyRequest(Source source, SourceRequest request) {
+        if (request.type() == SourceType.LOAN) {
+            throw new TransactionReferenceConflictException("Create loans in Credits / Debits.");
+        }
         source.setType(request.type());
         source.setName(request.name().trim());
         source.setAccountType(request.accountType());
@@ -102,7 +111,10 @@ public class SourceService {
                 source.getCreditLimit(),
                 source.getProvider(),
                 source.getEmi(),
-                source.getInterestRate()
+                source.getInterestRate(),
+                source.getType() == SourceType.LOAN && source.getDirection() == null
+                        ? LoanDirection.CREDIT : source.getDirection(),
+                source.getSettledAt()
         );
     }
 }

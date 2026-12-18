@@ -2,6 +2,8 @@ package in.srinithamizh.oxyvault.dto;
 
 import in.srinithamizh.oxyvault.enums.AccountType;
 import in.srinithamizh.oxyvault.enums.SourceType;
+import in.srinithamizh.oxyvault.enums.LoanDirection;
+import java.time.Instant;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.math.BigDecimal;
@@ -19,6 +21,8 @@ public record SourceResponse(
         BigDecimal creditLimit,
         String provider,
         BigDecimal emi,
-        BigDecimal interestRate
+        BigDecimal interestRate,
+        LoanDirection direction,
+        Instant settledAt
 ) {
 }

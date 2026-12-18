@@ -84,6 +84,7 @@ public class SecurityConfig {
                 "Content-Type"
         ));
 
+        configuration.setExposedHeaders(List.of("X-Request-Id"));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source =

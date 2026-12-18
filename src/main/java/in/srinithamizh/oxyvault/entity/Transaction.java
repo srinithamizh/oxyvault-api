@@ -59,10 +59,15 @@ public class Transaction {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    private UUID loanId;
+
+    @Column(precision = 19, scale = 2)
+    private BigDecimal loanInterest;
+
     @PrePersist
     private void setCreatedAndUpdatedAt() {
         Instant now = Instant.now();
-        createdAt = now;
+        if (createdAt == null) createdAt = now;
         updatedAt = now;
     }
 

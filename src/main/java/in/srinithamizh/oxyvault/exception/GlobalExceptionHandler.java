@@ -10,6 +10,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.LinkedHashMap;
@@ -82,6 +83,7 @@ public class GlobalExceptionHandler {
         ex.getBindingResult().getFieldErrors()
                 .forEach(fe -> errors.putIfAbsent(fe.getField(), String.valueOf(fe.getDefaultMessage())));
 
+        log.debug("Validation failed fields={}", errors.keySet());
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("message", "Validation failed");
         body.put("errors", errors);
@@ -94,6 +96,11 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.BAD_REQUEST, "Malformed or missing request body");
     }
 
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, Object>> handleInvalidParameter(MethodArgumentTypeMismatchException ex) {
+        return error(HttpStatus.BAD_REQUEST, "Invalid value for " + ex.getName());
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleGenericException(Exception ex) {
         // Spring MVC's own exceptions (405, 415, 404, missing parameter...) already know their status.
@@ -102,7 +109,14 @@ public class GlobalExceptionHandler {
             return error(errorResponse.getStatusCode(), detail != null ? detail : "Request failed");
         }
 
-        log.error("Unexpected error", ex);
+        // Database error messages can include the complete failing row, including password hashes.
+        Throwable cause = org.springframework.core.NestedExceptionUtils.getMostSpecificCause(ex);
+        String sqlState = cause instanceof java.sql.SQLException sql ? sql.getSQLState() : null;
+        var frames = java.util.Arrays.stream(ex.getStackTrace())
+                .filter(frame -> frame.getClassName().startsWith("in.srinithamizh.oxyvault."))
+                .limit(5).toList();
+        log.error("Unexpected error exception={} cause={} sqlState={} frames={}",
+                ex.getClass().getName(), cause.getClass().getName(), sqlState, frames);
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
     }
 

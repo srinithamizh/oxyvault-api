@@ -64,7 +64,7 @@ public class AuthService {
         } catch (DataIntegrityViolationException e) {
             // Two concurrent registrations can both pass the exists checks above;
             // the unique constraints are the real guard, so report it as a conflict, not a 500.
-            log.debug("Registration rejected by a database constraint", e);
+            log.debug("Registration rejected by a database constraint type={}", e.getClass().getSimpleName());
             throw new UserAlreadyExistsException("Username or email already registered");
         }
     }

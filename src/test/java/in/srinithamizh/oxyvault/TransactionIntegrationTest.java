@@ -115,6 +115,8 @@ class TransactionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(25))
                 .andExpect(jsonPath("$.page.size").value(25))
+                .andExpect(jsonPath("$.totalIncome").value(0))
+                .andExpect(jsonPath("$.totalExpense").value(6513))
                 .andExpect(jsonPath("$.page.totalElements").value(26))
                 .andExpect(jsonPath("$.page.totalPages").value(2))
                 .andExpect(jsonPath("$.page.number").value(0));
@@ -125,6 +127,9 @@ class TransactionIntegrationTest {
                         .param("size", "25"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.totalIncome").value(0))
+                .andExpect(jsonPath("$.totalExpense").value(6513))
+                .andExpect(jsonPath("$.firstTransactionAt").value(firstCreatedAt))
                 .andExpect(jsonPath("$.page.number").value(1));
 
         mockMvc.perform(get("/transactions")
@@ -132,13 +137,46 @@ class TransactionIntegrationTest {
                         .param("sourceId", sourceId)
                         .param("paymentId", paymentId)
                         .param("categoryId", categoryId)
+                        .param("type", "EXPENSE")
                         .param("from", firstCreatedAt)
                         .param("to", firstCreatedAt)
                         .param("size", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.totalIncome").value(0))
+                .andExpect(jsonPath("$.totalExpense").value(250.5))
+                .andExpect(jsonPath("$.firstTransactionAt").value(firstCreatedAt))
+                .andExpect(jsonPath("$.lastTransactionAt").value(firstCreatedAt))
                 .andExpect(jsonPath("$.content[0].id").value(firstId))
                 .andExpect(jsonPath("$.page.totalElements").value(1));
+    }
+
+    @Test
+    void typeFilterAppliesBeforePaginationAndCombinesWithCategory() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String source = createSource(token);
+        String payment = createPayment(token);
+        String expense = createCategory(token);
+        String income = createCategory(token, "INCOME");
+        createTransaction(token, source, payment, income, "600");
+        createTransaction(token, source, payment, expense, "10");
+        String auth = "Bearer " + token;
+        mockMvc.perform(get("/transactions").header("Authorization", auth).param("size", "1"))
+                .andExpect(jsonPath("$.totalIncome").value(600))
+                .andExpect(jsonPath("$.totalExpense").value(10));
+        mockMvc.perform(get("/transactions").header("Authorization", auth).param("type", "INCOME").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(1))
+                .andExpect(jsonPath("$.totalIncome").value(600))
+                .andExpect(jsonPath("$.totalExpense").value(0))
+                .andExpect(jsonPath("$.content[0].categoryId").value(income));
+        mockMvc.perform(get("/transactions").header("Authorization", auth)
+                        .param("type", "EXPENSE").param("categoryId", income))
+                .andExpect(jsonPath("$.totalIncome").value(0))
+                .andExpect(jsonPath("$.totalExpense").value(0))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+        mockMvc.perform(get("/transactions").header("Authorization", auth).param("type", "OTHER"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -358,6 +396,471 @@ class TransactionIntegrationTest {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void dashboardIncludesAllDailyTotalsButOnlyFiveRecentEntriesForTheOwner() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String source = createSource(token);
+        String payment = createPayment(token);
+        String expense = createCategory(token);
+        for (int i = 0; i < 5; i++) {
+            createTransaction(token, source, payment, expense, "10.25");
+        }
+        createTransaction(token, source, payment, createCategory(token, "INCOME"), "300");
+        mockMvc.perform(get(java.net.URI.create("/dashboard?timeZone=Asia%2FCalcutta")).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.days[-1].income").value(300))
+                .andExpect(jsonPath("$.days[-1].expense").value(51.25))
+                .andExpect(jsonPath("$.categories.length()").value(1))
+                .andExpect(jsonPath("$.categories[0].amount").value(51.25))
+                .andExpect(jsonPath("$.recent.length()").value(5))
+                .andExpect(jsonPath("$.recent[0].type").value("INCOME"));
+        mockMvc.perform(get("/dashboard").header("Authorization", "Bearer " + registerAndLogin(uniqueName())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recent").isEmpty())
+                .andExpect(jsonPath("$.categories").isEmpty());
+        mockMvc.perform(get("/dashboard").param("timeZone", "invalid").header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"RD", "CHIT", "FD"})
+    void savingsPostsOnlyConfirmedAmountsAndReturnsPrincipalPlusInterest(String kind) throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        String body = """
+                {"direction":"DEBIT","kind":"%s","name":"Savings","provider":"Test","principal":100,
+                "frequency":"DAILY","contributionCount":2,"maturityDate":"2025-02-01",
+                "expectedInterest":20,"movement":%s}
+                """.formatted(kind, movement(source, method));
+        String result = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(body)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.maturityDate").value(switch (kind) {
+                    case "RD" -> "2025-01-03";
+                    case "FD" -> "2025-02-01";
+                    default -> "2025-03-01";
+                })).andReturn().getResponse().getContentAsString();
+        String url = "/loans/" + JsonPath.read(result, "$.id") + "/payments";
+        assertSourceBalance(token, 900);
+        String payout = """
+                {"payout":true,%s,"movement":%s}
+                """.formatted(kind.equals("CHIT") ? "\"receivedAmount\":268" : "\"interest\":18", movement(source, method));
+        mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(payout)).andExpect(status().isConflict());
+        String contribution = """
+                {"contributionNumber":2,"principal":150,"movement":%s}
+                """.formatted(movement(source, method).replace("2025-01-01", "2025-01-02"));
+        mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON).content(contribution))
+                .andExpect(kind.equals("FD") ? status().isConflict() : status().isOk());
+        assertSourceBalance(token, kind.equals("FD") ? 900 : kind.equals("RD") ? 800 : 750);
+        if (!kind.equals("CHIT")) {
+            mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON)
+                    .content(payout.replace("2025-01-01", "2025-01-02"))).andExpect(status().isConflict());
+        }
+        String payoutDate = switch (kind) {
+            case "RD" -> "2025-01-03";
+            case "FD" -> "2025-02-01";
+            default -> "2025-01-02";
+        };
+        mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(payout.replace("2025-01-01", payoutDate))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outstanding").value(0));
+        assertSourceBalance(token, 1018);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"95.50,-4.50", "100,0", "120,20"})
+    void chitChartsFullCashReceiptAndKeepsSignedReturnOnPayment(double received, double difference) throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        String body = """
+                {"direction":"DEBIT","kind":"CHIT","name":"Chit","provider":"Test","principal":100,
+                 "contributionCount":1,"movement":%s}
+                """.formatted(movement(source, method));
+        String result = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String url = "/loans/" + JsonPath.read(result, "$.id") + "/payments";
+        String movement = movement(source, method).replace("2025-01-01",
+                java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString());
+        mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"payout\":true,\"movement\":" + movement + "}")).andExpect(status().isBadRequest());
+        mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"payout\":true,\"receivedAmount\":" + received + ",\"movement\":" + movement + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.payments[0].interest").value(difference))
+                .andExpect(jsonPath("$.outstanding").value(0));
+        assertSourceBalance(token, 900 + received);
+        mockMvc.perform(get("/dashboard").param("timeZone", "Asia/Kolkata").header("Authorization", auth))
+                .andExpect(jsonPath("$.recent[0].amount").value(received))
+                .andExpect(jsonPath("$.recent[0].loanInterest").value(difference))
+                .andExpect(jsonPath("$.days[-1].income").value(received))
+                .andExpect(jsonPath("$.days[-1].expense").value(0))
+                .andExpect(jsonPath("$.categories").isEmpty());
+    }
+
+    private String movement(String source, String payment) {
+        return """
+                {"requestId":"%s","sourceId":"%s","paymentId":"%s","date":"2025-01-01","timeZone":"Asia/Kolkata"}
+                """.formatted(UUID.randomUUID(), source, payment);
+    }
+
+    @Test
+    void emiSchedulePostsExactlyOnceAndSettles() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token, "10000");
+        String payment = createPayment(token);
+        String body = """
+                {"direction":"CREDIT","name":"Personal loan","provider":"HDFC","principal":100000,
+                 "months":12,"annualRate":10.88,"firstDue":"2025-02-28","movement":%s}
+                """.formatted(movement(source, payment));
+        String result = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.installments.length()").value(12))
+                .andExpect(jsonPath("$.emi").value(8832.57))
+                .andExpect(jsonPath("$.installments[0].interest").value(906.67))
+                .andReturn().getResponse().getContentAsString();
+        String url = "/loans/" + JsonPath.read(result, "$.id") + "/payments";
+        mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        assertSourceBalance(token, 110000);
+        String first = "{\"installmentNumber\":1,\"movement\":" + movement(source, payment) + "}";
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + registerAndLogin(uniqueName()))
+                .contentType(APPLICATION_JSON).content(first)).andExpect(status().isNotFound());
+        for (int n = 1; n <= 12; n++) {
+            String request = n == 1 ? first : "{\"installmentNumber\":" + n + ",\"movement\":" + movement(source, payment) + "}";
+            mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON).content(request))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.payments.length()").value(n));
+            if (n == 1) {
+                mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON).content(first))
+                        .andExpect(status().isOk());
+                assertSourceBalance(token, 101167.43);
+            }
+        }
+        mockMvc.perform(get("/loans").header("Authorization", auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].settledOn").value("2025-01-01"))
+                .andExpect(jsonPath("$[0].outstanding").value(0));
+        mockMvc.perform(get("/transactions").header("Authorization", auth))
+                .andExpect(jsonPath("$.page.totalElements").value(13));
+        mockMvc.perform(delete("/transactions/" + JsonPath.read(result, "$.openingTransactionId"))
+                .header("Authorization", auth)).andExpect(status().isConflict());
+    }
+
+    @Test
+    void lendingSupportsPartialRecoveryAndRollsBackOverdraft() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        String body = """
+                {"direction":"DEBIT","name":"Books","provider":"Sam","principal":500,"movement":%s}
+                """.formatted(movement(source, method));
+        mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(body.replace("500,", "5000,"))).andExpect(status().isConflict());
+        mockMvc.perform(get("/loans").header("Authorization", auth)).andExpect(jsonPath("$").isEmpty());
+        String result = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertSourceBalance(token, 500);
+        mockMvc.perform(post("/loans/" + JsonPath.read(result, "$.id") + "/payments")
+                .header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"principal\":100,\"interest\":10,\"movement\":" + movement(source, method) + "}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.outstanding").value(400));
+        assertSourceBalance(token, 610);
+    }
+
+    @Autowired
+    private in.srinithamizh.oxyvault.schedule.PostingWorker worker;
+
+    private String schedule(String token, String source, String fields) throws Exception {
+        var now = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).withNano(0);
+        return mockMvc.perform(post("/schedules").header("Authorization", "Bearer " + token)
+                .contentType(APPLICATION_JSON).content("""
+                {"name":"Scheduled test","startDate":"%s","localTime":"%s","timeZone":"UTC",
+                 "sourceId":"%s","everyN":2,"weekdays":0,%s}
+                """.formatted(now.toLocalDate(), now.toLocalTime(), source, fields)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    }
+
+    @Test
+    void failedScheduleBlocksUntilSkippedAndPreservesNextRun() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String result = schedule(token, source, """
+                "action":"EXPENSE","amount":1001,"frequency":"DAILY","categoryId":"%s"
+                """.formatted(createCategory(token)));
+        String id = JsonPath.read(result, "$.id");
+        String run = JsonPath.read(result, "$.runId");
+        var due = java.time.Instant.parse(JsonPath.read(result, "$.nextRun"));
+        worker.tick(due);
+        worker.tick(due);
+        assertSourceBalance(token, 1000);
+        mockMvc.perform(get("/transactions").header("Authorization", auth)).andExpect(status().is(423));
+        mockMvc.perform(get("/schedules/notifications").header("Authorization", auth))
+                .andExpect(jsonPath("$.failures[0].failure").value("Insufficient account balance."));
+        String path = "/schedules/" + id + "/resolve";
+        String body = "{\"decision\":\"SKIP\",\"runId\":\"" + run + "\"}";
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andExpect(jsonPath("$.active[0].nextRun").value(due.plusSeconds(172800).toString()))
+                .andExpect(jsonPath("$.history[0].outcome").value("SKIPPED"))
+                .andExpect(jsonPath("$.history.length()").value(2));
+        mockMvc.perform(get("/transactions").header("Authorization", auth)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(0));
+    }
+
+    @Test
+    void dueEntriesPostOnceAndUpdateLinkedBalances() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String loan = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("""
+                {"direction":"DEBIT","name":"Books","provider":"Sam","principal":500,"movement":%s}
+                """.formatted(movement(source, createPayment(token))))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String loanId = JsonPath.read(loan, "$.id");
+        schedule(token, source, """
+                "action":"REPAYMENT","amount":500,"interest":10,"frequency":"ONCE","loanId":"%s"
+                """.formatted(loanId));
+        schedule(token, source, """
+                "action":"INCOME","amount":100,"frequency":"ONCE","categoryId":"%s"
+                """.formatted(createCategory(token, "INCOME")));
+        worker.tick(java.time.Instant.now());
+        worker.tick(java.time.Instant.now());
+        assertSourceBalance(token, 1110);
+        mockMvc.perform(get("/loans").header("Authorization", auth)).andExpect(jsonPath("$[0].outstanding").value(0));
+        mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andExpect(jsonPath("$.active").isEmpty()).andExpect(jsonPath("$.history.length()").value(2));
+    }
+
+    @Test
+    void retryWithAnotherAccountOnlyPostsOnce() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String cash = createSource(token);
+        String bank = mockMvc.perform(post("/sources").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("""
+                        {"type":"bank","name":"Bank","accountType":"savings","lastFour":"4582","balance":2000}
+                        """)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String method = mockMvc.perform(post("/payments").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"name\":\"UPI\"}")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String result = schedule(token, cash, """
+                "action":"EXPENSE","amount":1200,"frequency":"ONCE","categoryId":"%s"
+                """.formatted(createCategory(token)));
+        String id = JsonPath.read(result, "$.id");
+        String run = JsonPath.read(result, "$.runId");
+        String source = JsonPath.read(bank, "$.id");
+        String payment = JsonPath.read(method, "$.id");
+        worker.tick(java.time.Instant.now());
+        String path = "/schedules/" + id + "/resolve";
+        String body = """
+                {"decision":"RETRY","runId":"%s","sourceId":"%s","paymentId":"%s"}
+                """.formatted(run, source, payment);
+        mockMvc.perform(post(path).header("Authorization", "Bearer " + registerAndLogin(uniqueName()))
+                .contentType(APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"decision\":\"RETRY\",\"runId\":\"" + run + "\",\"sourceId\":\"" + cash + "\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/transactions").header("Authorization", auth)).andExpect(status().is(423));
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/transactions").header("Authorization", auth))
+                .andExpect(jsonPath("$.page.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].sourceId").value(source))
+                .andExpect(jsonPath("$.content[0].paymentId").value(payment));
+        mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andExpect(jsonPath("$.history[0].outcome").value("RETRIED"));
+    }
+
+    @Test
+    void scheduledDepositContributionAndPayoutSettleOnce() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String loan = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("""
+                {"direction":"DEBIT","kind":"RD","name":"Savings","provider":"Bank","principal":100,
+                "frequency":"MONTHLY","contributionCount":2,"movement":%s}
+                """.formatted(movement(source, createPayment(token))))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(loan, "$.id");
+        schedule(token, source, """
+                "action":"CONTRIBUTION","frequency":"MONTHLY","loanId":"%s"
+                """.formatted(id));
+        worker.tick(java.time.Instant.now());
+        assertSourceBalance(token, 800);
+        schedule(token, source, """
+                "action":"PAYOUT","frequency":"ONCE","interest":25,"loanId":"%s"
+                """.formatted(id));
+        worker.tick(java.time.Instant.now());
+        assertSourceBalance(token, 1025);
+        mockMvc.perform(get("/schedules").header("Authorization", auth)).andExpect(jsonPath("$.active").isEmpty());
+    }
+
+    @Test
+    void automaticEmiAdvancesOnManualPaymentAndStopsAtSettlement() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String movement = movement(source, method).replace("2025-01-01", today.toString());
+        String body = """
+                {"direction":"CREDIT","name":"Test EMI","provider":"Bank","principal":500,"months":2,
+                 "annualRate":0,"firstDue":"%s","movement":%s}
+                """.formatted(today.plusDays(1), movement);
+        var result = mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(result, "$.id");
+        mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(body)).andExpect(status().isOk());
+        String automatic = mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andExpect(jsonPath("$.active.length()").value(1))
+                .andExpect(jsonPath("$.active[0].automatic").value(true))
+                .andExpect(jsonPath("$.active[0].plan.amount").value(250))
+                .andExpect(jsonPath("$.active[0].dueDate").value(today.plusDays(1).toString()))
+                .andReturn().getResponse().getContentAsString();
+        String scheduleId = JsonPath.read(automatic, "$.active[0].id");
+        String run = JsonPath.read(automatic, "$.active[0].runId");
+        String edit = """
+                {"runId":"%s","plan":{"name":"Test EMI","action":"REPAYMENT","loanId":"%s","sourceId":"%s",
+                 "startDate":"%s","timeZone":"Asia/Kolkata","localTime":"12:30","frequency":"MONTHLY",
+                 "everyN":1,"weekdays":0}}
+                """.formatted(run, id, source, today.plusDays(2));
+        mockMvc.perform(put("/schedules/" + scheduleId).header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(edit)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.automatic").value(true)).andExpect(jsonPath("$.plan.amount").value(250))
+                .andExpect(jsonPath("$.dueDate").value(today.plusDays(2).toString()));
+        for (int step = 1; step <= 2; step++) {
+            mockMvc.perform(post("/loans/" + id + "/payments").header("Authorization", auth)
+                    .contentType(APPLICATION_JSON).content("""
+                    {"installmentNumber":%d,"movement":%s}
+                    """.formatted(step, movement(source, method).replace("2025-01-01", today.toString()))))
+                    .andExpect(status().isOk());
+            mockMvc.perform(get("/schedules").header("Authorization", auth))
+                    .andExpect(jsonPath("$.active.length()").value(2 - step));
+        }
+        assertSourceBalance(token, 1000);
+    }
+
+    @Test
+    void automaticRdPostsOnceAndChitRequiresActualAmount() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        for (String kind : java.util.List.of("RD", "CHIT")) {
+            var start = today.minusMonths(1);
+            // Use daily RD and a calendar month for the chit.
+            if (kind.equals("RD")) start = today.minusDays(1);
+            else if (!start.plusMonths(1).equals(today)) continue;
+            String body = """
+                    {"direction":"DEBIT","kind":"%s","name":"Savings","provider":"Bank","principal":100,
+                     "frequency":"DAILY","contributionCount":2,"movement":%s}
+                    """.formatted(kind, movement(source, method).replace("2025-01-01", start.toString()));
+            mockMvc.perform(post("/loans").header("Authorization", auth).contentType(APPLICATION_JSON)
+                    .content(body)).andExpect(status().isOk());
+            var due = today.atTime(9, 0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant();
+            worker.tick(due);
+            worker.tick(due);
+            if (kind.equals("CHIT")) {
+                var pending = mockMvc.perform(get("/schedules/notifications").header("Authorization", auth))
+                        .andExpect(jsonPath("$.failures.length()").value(1)).andReturn().getResponse().getContentAsString();
+                String id = JsonPath.read(pending, "$.failures[0].id");
+                String run = JsonPath.read(pending, "$.failures[0].runId");
+                mockMvc.perform(post("/schedules/" + id + "/resolve").header("Authorization", auth)
+                        .contentType(APPLICATION_JSON).content("""
+                        {"decision":"RETRY","runId":"%s","sourceId":"%s","amount":75}
+                        """.formatted(run, source))).andExpect(status().isOk());
+            }
+            assertSourceBalance(token, kind.equals("RD") ? 800 : 625);
+            mockMvc.perform(get("/schedules").header("Authorization", auth)).andExpect(jsonPath("$.active").isEmpty());
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"MF", "SIP"})
+    void fundsTrackContributionsAndActualRedemptionSeparatelyFromLoans(String kind) throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        boolean sip = kind.equals("SIP");
+        String body = """
+                {"direction":"DEBIT","kind":"%s","name":"Fund","provider":"Test","principal":100,
+                 %s"movement":%s}
+                """.formatted(kind, sip ? "\"frequency\":\"MONTHLY\",\"contributionCount\":2," : "", movement(source, method));
+        var result = mockMvc.perform(post("/investments").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(result, "$.id");
+        String url = "/investments/" + id + "/payments";
+        mockMvc.perform(get("/investments").header("Authorization", auth)).andExpect(jsonPath("$[0].kind").value(kind));
+        mockMvc.perform(get("/loans").header("Authorization", auth)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/investments").header("Authorization", "Bearer " + registerAndLogin(uniqueName())))
+                .andExpect(jsonPath("$").isEmpty());
+        if (sip) {
+            mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON)
+                    .content("{\"contributionNumber\":2,\"movement\":" + movement(source, method) + "}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.principal").value(200));
+        }
+        String receipt = "{\"payout\":true,\"receivedAmount\":150,\"movement\":" + movement(source, method) + "}";
+        mockMvc.perform(post(url).header("Authorization", auth).contentType(APPLICATION_JSON).content(receipt))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.payments[-1].interest").value(sip ? -50 : 50))
+                .andExpect(jsonPath("$.outstanding").value(0));
+        assertSourceBalance(token, sip ? 950 : 1050);
+        mockMvc.perform(get("/transactions").header("Authorization", auth))
+                .andExpect(jsonPath("$.content[0].investmentKind").value(kind))
+                .andExpect(jsonPath("$.totalIncome").value(150));
+    }
+
+    @Test
+    void editKeepsScheduleIdAndHistoryAndRejectsStaleUpdates() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String category = createCategory(token);
+        String result = schedule(token, source, """
+                "action":"EXPENSE","amount":25,"frequency":"DAILY","categoryId":"%s"
+                """.formatted(category));
+        String id = JsonPath.read(result, "$.id");
+        var now = java.time.Instant.now();
+        worker.tick(now);
+        assertSourceBalance(token, 975);
+        var list = mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andReturn().getResponse().getContentAsString();
+        String run = JsonPath.read(list, "$.active[0].runId");
+        String body = """
+                {"runId":"%s","plan":{"name":"Updated","action":"EXPENSE","amount":75,"sourceId":"%s",
+                "categoryId":"%s","startDate":"%s","localTime":"09:30","timeZone":"UTC",
+                "frequency":"MONTHLY","everyN":1,"weekdays":0}}
+                """.formatted(run, source, category, java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(3));
+        String path = "/schedules/" + id;
+        mockMvc.perform(put(path).header("Authorization", "Bearer " + registerAndLogin(uniqueName()))
+                .contentType(APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+        mockMvc.perform(put(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.plan.name").value("Updated"));
+        mockMvc.perform(put(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andExpect(jsonPath("$.active.length()").value(1))
+                .andExpect(jsonPath("$.history[0].outcome").value("EDITED"))
+                .andExpect(jsonPath("$.history[1].outcome").value("POSTED"));
+        worker.tick(now.plusSeconds(2 * 86400));
+        assertSourceBalance(token, 975);
+        worker.tick(now.plusSeconds(4 * 86400));
+        assertSourceBalance(token, 900);
+    }
+
     private String createSource(String token) throws Exception {
         return createSource(token, "1000");
     }
@@ -374,11 +877,41 @@ class TransactionIntegrationTest {
         return JsonPath.read(response, "$.id");
     }
 
+    @Test
+    void cashRequiresCashAndCanCreateItsOwnMethod() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String category = createCategory(token);
+        String request = """
+                {"sourceId":"%s","categoryId":"%s","description":"Tea","currency":"INR","amount":10}
+                """.formatted(source, category);
+        String posted = mockMvc.perform(post("/transactions").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(request)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String cashId = JsonPath.read(posted, "$.paymentId");
+        mockMvc.perform(get("/payments").header("Authorization", auth))
+                .andExpect(jsonPath("$[0].name").value("Cash")).andExpect(jsonPath("$[0].id").value(cashId));
+        String upi = mockMvc.perform(post("/payments").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content("{\"name\":\"UPI\"}"))
+                .andReturn().getResponse().getContentAsString();
+        String invalid = request.replace("{", "{\"paymentId\":\"" + JsonPath.read(upi, "$.id") + "\",");
+        mockMvc.perform(post("/transactions").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(invalid)).andExpect(status().isBadRequest());
+        assertSourceBalance(token, 990);
+        String bank = mockMvc.perform(post("/sources").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content("{\"type\":\"bank\",\"name\":\"Bank\",\"balance\":100}"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(post("/transactions").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(invalid.replace(source, JsonPath.read(bank, "$.id").toString())))
+                .andExpect(status().isCreated());
+    }
+
     private String createPayment(String token) throws Exception {
         String response = mockMvc.perform(post("/payments")
                         .header("Authorization", "Bearer " + token)
                         .contentType(APPLICATION_JSON)
-                        .content("{\"name\":\"UPI\"}"))
+                        .content("{\"name\":\"Cash\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return JsonPath.read(response, "$.id");

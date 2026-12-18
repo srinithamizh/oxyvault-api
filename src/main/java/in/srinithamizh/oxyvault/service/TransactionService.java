@@ -1,5 +1,9 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.dto.LoanRequest;
+import in.srinithamizh.oxyvault.entity.Loan;
+import in.srinithamizh.oxyvault.enums.Currency;
+import in.srinithamizh.oxyvault.enums.SourceType;
 import in.srinithamizh.oxyvault.dto.TransactionRequest;
 import in.srinithamizh.oxyvault.dto.TransactionResponse;
 import in.srinithamizh.oxyvault.entity.Category;
@@ -19,14 +23,17 @@ import in.srinithamizh.oxyvault.repository.PaymentMethodRepository;
 import in.srinithamizh.oxyvault.repository.SourceRepository;
 import in.srinithamizh.oxyvault.repository.TransactionRepository;
 import in.srinithamizh.oxyvault.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.Page;
+import in.srinithamizh.oxyvault.dto.TransactionPage;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -43,18 +50,21 @@ import java.util.UUID;
 @Slf4j
 public class TransactionService {
 
+    private final EntityManager entityManager;
+    private final in.srinithamizh.oxyvault.repository.LoanRepository loans;
     private final TransactionRepository transactionRepository;
     private final SourceRepository sourceRepository;
     private final PaymentMethodRepository paymentMethodRepository;
     private final CategoryRepository categoryRepository;
     private final UserRepository userRepository;
 
-    @Transactional(readOnly = true)
-    public Page<TransactionResponse> getTransactions(
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public TransactionPage getTransactions(
             UUID userId,
             UUID sourceId,
             UUID paymentId,
             UUID categoryId,
+            CategoryType type,
             Instant from,
             Instant to,
             int page,
@@ -77,6 +87,9 @@ public class TransactionService {
             if (categoryId != null) {
                 predicates.add(criteriaBuilder.equal(root.get("category").get("id"), categoryId));
             }
+            if (type != null) {
+                predicates.add(criteriaBuilder.equal(root.get("category").get("type"), type));
+            }
             if (from != null) {
                 predicates.add(criteriaBuilder.greaterThanOrEqualTo(root.get("createdAt"), from));
             }
@@ -86,21 +99,64 @@ public class TransactionService {
             return criteriaBuilder.and(predicates.toArray(Predicate[]::new));
         };
 
-        return transactionRepository.findAll(specification, pageable)
-                .map(TransactionService::toResponse);
+        log.debug("Listing transactions page={} size={} sourceFilter={} paymentFilter={} categoryFilter={} type={} fromFilter={} toFilter={}",
+                page, size, sourceId != null, paymentId != null, categoryId != null, type, from != null, to != null);
+        var entries = transactionRepository.findAll(specification, pageable);
+        var kinds = loans.kindsFor(userId, entries.stream().map(Transaction::getLoanId)
+                .filter(java.util.Objects::nonNull).distinct().toList());
+        var result = entries.map(t -> toResponse(t, t.getLoanId() == null ? null : kinds.get(t.getLoanId())));
+        log.debug("Listed transactions returned={} total={}", result.getNumberOfElements(), result.getTotalElements());
+        // Reuse the owner and filter predicates without paging the aggregate.
+        var cb = entityManager.getCriteriaBuilder();
+        var totals = cb.createTupleQuery();
+        var transaction = totals.from(Transaction.class);
+        var kind = transaction.get("category").<CategoryType>get("type");
+        var createdAt = transaction.<Instant>get("createdAt");
+        totals.select(cb.tuple(kind, cb.sum(transaction.<BigDecimal>get("amount")),
+                        cb.least(createdAt), cb.greatest(createdAt)))
+                .where(specification.toPredicate(transaction, totals, cb))
+                .groupBy(kind);
+
+        BigDecimal income = BigDecimal.ZERO;
+        BigDecimal expense = BigDecimal.ZERO;
+        Instant first = null;
+        Instant last = null;
+        for (var row : entityManager.createQuery(totals).getResultList()) {
+            Instant start = row.get(2, Instant.class);
+            Instant end = row.get(3, Instant.class);
+            if (first == null || start.isBefore(first)) first = start;
+            if (last == null || end.isAfter(last)) last = end;
+            switch (row.get(kind)) {
+                case INCOME -> income = row.get(1, BigDecimal.class);
+                case EXPENSE -> expense = row.get(1, BigDecimal.class);
+            }
+        }
+        var metadata = new TransactionPage.Metadata(result.getSize(), result.getNumber(),
+                result.getTotalElements(), result.getTotalPages());
+        return new TransactionPage(result.getContent(), metadata, income, expense, first, last);
     }
 
     @Transactional
     public TransactionResponse createTransaction(UUID userId, TransactionRequest request) {
+        return createTransaction(userId, request, null, null);
+    }
+
+    @Transactional
+    public TransactionResponse createTransaction(UUID userId, TransactionRequest request, Instant scheduledAt,
+                                                 CategoryType expectedType) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Source source = lockOwnedSources(userId, List.of(request.sourceId())).get(request.sourceId());
-        PaymentMethod payment = findOwnedPaymentMethod(request.paymentId(), userId);
+        PaymentMethod payment = resolvePayment(source, request.paymentId(), userId);
         Category category = findOwnedCategory(request.categoryId(), userId);
+        if (expectedType != null && category.getType() != expectedType) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Category type has changed.");
+        }
         applyBalanceChange(source, transactionBalanceEffect(request.amount(), category.getType()));
 
         Transaction transaction = Transaction.builder()
                 .user(user)
+                .createdAt(scheduledAt)
                 .description(request.description().trim())
                 .amount(request.amount())
                 .source(source)
@@ -118,11 +174,12 @@ public class TransactionService {
     public TransactionResponse updateTransaction(UUID userId, UUID transactionId, TransactionRequest request) {
         Transaction transaction = transactionRepository.findByIdAndUserIdForUpdate(transactionId, userId)
                 .orElseThrow(() -> new TransactionNotFoundException("Transaction not found"));
+        requireManual(transaction);
         Source oldSource = transaction.getSource();
         Category oldCategory = transaction.getCategory();
         Map<UUID, Source> sources = lockOwnedSources(userId, List.of(oldSource.getId(), request.sourceId()));
         Source newSource = sources.get(request.sourceId());
-        PaymentMethod payment = findOwnedPaymentMethod(request.paymentId(), userId);
+        PaymentMethod payment = resolvePayment(newSource, request.paymentId(), userId);
         Category category = findOwnedCategory(request.categoryId(), userId);
 
         BigDecimal oldBalanceEffect = transactionBalanceEffect(transaction.getAmount(), oldCategory.getType());
@@ -149,12 +206,44 @@ public class TransactionService {
     public void deleteTransaction(UUID userId, UUID transactionId) {
         Transaction transaction = transactionRepository.findByIdAndUserIdForUpdate(transactionId, userId)
                 .orElseThrow(() -> new TransactionNotFoundException("Transaction not found"));
+        requireManual(transaction);
         Source source = lockOwnedSources(userId, List.of(transaction.getSource().getId()))
                 .get(transaction.getSource().getId());
         BigDecimal balanceEffect = transactionBalanceEffect(transaction.getAmount(), transaction.getCategory().getType());
         applyBalanceChange(source, balanceEffect.negate());
         transactionRepository.delete(transaction);
         log.info("Deleted transaction id={} for user id={}", transactionId, userId);
+    }
+
+    Transaction postLoan(Loan loan, LoanRequest.Movement movement, boolean income, String label,
+                         BigDecimal amount, BigDecimal interest) {
+        UUID owner = loan.getUserId();
+        User user = userRepository.getReferenceById(owner);
+        Source source = lockOwnedSources(owner, List.of(movement.sourceId())).get(movement.sourceId());
+        if (source.getType() != SourceType.CASH && source.getType() != SourceType.BANK) {
+            throw new in.srinithamizh.oxyvault.exception.TransactionReferenceConflictException(
+                    "Choose a cash or bank account.");
+        }
+        PaymentMethod method = resolvePayment(source, movement.paymentId(), owner);
+        CategoryType type = income ? CategoryType.INCOME : CategoryType.EXPENSE;
+        Category category = categoryRepository.findFirstByUserIdAndTypeAndName(owner, type, label)
+                .orElseGet(() -> categoryRepository.save(Category.builder().user(user).name(label).type(type).build()));
+        applyBalanceChange(source, transactionBalanceEffect(amount, type));
+        Instant timestamp = movement.scheduledAt() != null ? movement.scheduledAt() : movement.date().equals(java.time.LocalDate.now(movement.timeZone()))
+                ? Instant.now() : movement.date().atTime(12, 0).atZone(movement.timeZone()).toInstant();
+        Transaction entry = transactionRepository.save(Transaction.builder()
+                .user(user).source(source).payment(method).category(category).currency(Currency.INR)
+                .loanId(loan.getId()).loanInterest(interest).description(label + " · " + loan.getName())
+                .additionalInfo(movement.notes()).amount(amount).createdAt(timestamp).build());
+        log.info("Posted loan transaction id={} loanId={}", entry.getId(), loan.getId());
+        return entry;
+    }
+
+    private void requireManual(Transaction transaction) {
+        if (transaction.getLoanId() != null) {
+            throw new in.srinithamizh.oxyvault.exception.TransactionReferenceConflictException(
+                    "Loan transactions are managed in Credits / Debits.");
+        }
     }
 
     private Map<UUID, Source> lockOwnedSources(UUID userId, List<UUID> sourceIds) {
@@ -166,12 +255,25 @@ public class TransactionService {
                                 .orElseThrow(() -> new SourceNotFoundException("Source not found"))
                 )
         );
+        sources.values().forEach(Source::requireActive);
         return sources;
     }
 
-    private PaymentMethod findOwnedPaymentMethod(UUID paymentId, UUID userId) {
-        return paymentMethodRepository.findByIdAndUserId(paymentId, userId)
+    private PaymentMethod resolvePayment(Source source, UUID paymentId, UUID userId) {
+        if (paymentId == null) {
+            if (source.getType() != SourceType.CASH) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a payment method.");
+            }
+            return paymentMethodRepository.findFirstByUserIdAndNameIgnoreCase(userId, "Cash")
+                    .orElseGet(() -> paymentMethodRepository.save(PaymentMethod.builder()
+                            .user(source.getUser()).name("Cash").build()));
+        }
+        PaymentMethod method = paymentMethodRepository.findByIdAndUserId(paymentId, userId)
                 .orElseThrow(() -> new PaymentMethodNotFoundException("Payment method not found"));
+        if (source.getType() == SourceType.CASH && !"Cash".equalsIgnoreCase(method.getName().trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cash accounts require the Cash payment method.");
+        }
+        return method;
     }
 
     private Category findOwnedCategory(UUID categoryId, UUID userId) {
@@ -195,6 +297,10 @@ public class TransactionService {
     }
 
     private static TransactionResponse toResponse(Transaction transaction) {
+        return toResponse(transaction, null);
+    }
+
+    private static TransactionResponse toResponse(Transaction transaction, in.srinithamizh.oxyvault.enums.DebitKind kind) {
         return new TransactionResponse(
                 transaction.getId(),
                 transaction.getDescription(),
@@ -205,7 +311,9 @@ public class TransactionService {
                 transaction.getCurrency(),
                 transaction.getAdditionalInfo(),
                 transaction.getCreatedAt(),
-                transaction.getUpdatedAt()
+                transaction.getUpdatedAt(),
+                transaction.getLoanId(),
+                transaction.getLoanInterest(), kind
         );
     }
 }
