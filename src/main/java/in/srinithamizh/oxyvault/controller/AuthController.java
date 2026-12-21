@@ -1,7 +1,9 @@
 package in.srinithamizh.oxyvault.controller;
 
 import in.srinithamizh.oxyvault.dto.AuthRequest;
-import in.srinithamizh.oxyvault.dto.AuthResponse;
+import in.srinithamizh.oxyvault.jwt.SessionCookie;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpHeaders;
 import in.srinithamizh.oxyvault.dto.RegisterRequest;
 import in.srinithamizh.oxyvault.service.AuthService;
 import jakarta.validation.Valid;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+    private final SessionCookie cookie;
 
     @PostMapping("/register")
     public ResponseEntity<String> register(@Valid @RequestBody RegisterRequest request) {
@@ -25,8 +28,9 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody AuthRequest request) {
-        return ResponseEntity.ok(authService.login(request));
+    public ResponseEntity<Void> login(@Valid @RequestBody AuthRequest request, HttpServletRequest http) {
+        String token = authService.login(request).accessToken();
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, cookie.header(token, http)).build();
     }
 
     @GetMapping("/validate-username")
@@ -35,9 +39,9 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<String> logout(Authentication authentication) {
+    public ResponseEntity<Void> logout(Authentication authentication, HttpServletRequest http) {
         authService.logout(authentication.getName());
 
-        return ResponseEntity.ok("User logged out");
+        return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE, cookie.header("", http)).build();
     }
 }

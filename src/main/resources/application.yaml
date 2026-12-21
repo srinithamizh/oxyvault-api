@@ -1,5 +1,6 @@
 server:
   port: ${PORT:8080}
+  forward-headers-strategy: none
 
 application:
   name: OxyVault
@@ -9,8 +10,11 @@ application:
     email: srinithamizh@gmail.com
 
 spring:
-  config:
-    import: optional:file:.env[.properties]
+  # Keep balance notifications responsive during scheduled posting batches.
+  task:
+    scheduling:
+      pool:
+        size: 2
 
   datasource:
     url: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}

@@ -41,6 +41,24 @@ public class User {
     @Enumerated(EnumType.STRING)
     private Role role;
 
+    @JsonIgnore
+    @Column(name = "finance_revision", columnDefinition = "bigint default 0", nullable = false,
+            insertable = false, updatable = false)
+    private long financeRevision;
+
+    @JsonIgnore
+    @Column(name = "account_revision", columnDefinition = "bigint default 0", nullable = false,
+            insertable = false, updatable = false)
+    private long accountRevision;
+
+    @JsonIgnore
+    @Column(name = "theme_mode", length = 12, insertable = false, updatable = false)
+    private String themeMode;
+
+    @JsonIgnore
+    @Column(length = 12, insertable = false, updatable = false)
+    private String accent;
+
     // Not unique: every user starts at 0 and it is bumped on logout.
     // @Builder.Default is required, otherwise the builder ignores "= 0L" and inserts null.
     @JsonIgnore

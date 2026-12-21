@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN IF NOT EXISTS finance_revision bigint NOT NULL DEFAULT 0;

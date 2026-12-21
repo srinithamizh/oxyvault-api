@@ -1,0 +1,4 @@
+# Local development only. Production never imports the developer's .env.
+spring:
+  config:
+    import: optional:file:.env[.properties]

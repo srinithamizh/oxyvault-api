@@ -50,12 +50,12 @@ class SourceIntegrationTest {
         String loginBody = """
                 {"identifier":"%s","password":"%s"}
                 """.formatted(username, PASSWORD);
-        String response = mockMvc.perform(post("/auth/login")
+        String response = mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
                         .contentType(APPLICATION_JSON)
                         .content(loginBody))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return JsonPath.read(response, "$.accessToken");
+                .andReturn().getResponse().getCookie("oxyvault-session").getValue();
+        return response;
     }
 
     @Test

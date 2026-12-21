@@ -37,6 +37,6 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      * @return number of rows updated (0 if the user does not exist)
      */
     @Modifying
-    @Query("update User u set u.tokenVersion = u.tokenVersion + 1 where u.username = :username")
+    @Query("update User u set u.tokenVersion = u.tokenVersion + 1, u.accountRevision = u.accountRevision + 1 where u.username = :username")
     int incrementTokenVersion(@Param("username") String username);
 }

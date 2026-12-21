@@ -1,5 +1,7 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.dto.SourceRequest;
 import in.srinithamizh.oxyvault.dto.SourceResponse;
 import in.srinithamizh.oxyvault.entity.Source;
@@ -25,6 +27,8 @@ import in.srinithamizh.oxyvault.enums.SourceType;
 @RequiredArgsConstructor
 @Slf4j
 public class SourceService {
+    private final AuditLog audit;
+    private final FinanceChanges changes;
 
     private final SourceRepository sourceRepository;
     private final TransactionRepository transactionRepository;
@@ -40,25 +44,37 @@ public class SourceService {
 
     @Transactional
     public SourceResponse createSource(UUID userId, SourceRequest request) {
+        changes.mark(userId);
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Source source = toSource(request, user);
         Source savedSource = sourceRepository.save(source);
+        audit.record(userId, Area.SETTINGS, "Created source", savedSource.getId(),
+                savedSource.getName());
         log.info("Created source id={} type={} for user id={}", savedSource.getId(), savedSource.getType(), userId);
         return toResponse(savedSource);
     }
 
     @Transactional
     public SourceResponse updateSource(UUID userId, UUID sourceId, SourceRequest request) {
+        changes.mark(userId);
         Source source = findOwnedSource(userId, sourceId);
         source.requireActive();
+        var oldBalance = source.getBalance();
+        String oldName = source.getName();
         applyRequest(source, request);
+        String detail = oldName.equals(source.getName()) ? oldName : oldName + " → " + source.getName();
+        if (oldBalance.compareTo(source.getBalance()) != 0) {
+            detail += " · Balance " + oldBalance.toPlainString() + " → " + source.getBalance().toPlainString();
+        }
+        audit.record(userId, Area.SETTINGS, "Updated source", source.getId(), detail);
         log.info("Updated source id={} type={} for user id={}", sourceId, source.getType(), userId);
         return toResponse(source);
     }
 
     @Transactional
     public void deleteSource(UUID userId, UUID sourceId) {
+        changes.mark(userId);
         Source source = findOwnedSource(userId, sourceId);
         source.requireActive();
         if (transactionRepository.existsBySourceId(sourceId)) {
@@ -68,6 +84,8 @@ public class SourceService {
             );
         }
         sourceRepository.delete(source);
+        audit.record(userId, Area.SETTINGS, "Deleted source", source.getId(),
+                source.getName());
         log.info("Deleted source id={} for user id={}", sourceId, userId);
     }
 

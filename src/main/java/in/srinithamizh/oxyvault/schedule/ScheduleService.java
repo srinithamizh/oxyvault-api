@@ -1,5 +1,7 @@
 package in.srinithamizh.oxyvault.schedule;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.dto.*;
 import in.srinithamizh.oxyvault.entity.*;
 import in.srinithamizh.oxyvault.enums.*;
@@ -22,6 +24,8 @@ import static org.springframework.http.HttpStatus.*;
 @Transactional
 @RequiredArgsConstructor
 public class ScheduleService {
+    private final AuditLog audit;
+    private final FinanceChanges changes;
     private final ScheduleRepository schedules;
     private final EventRepository events;
     private final SourceRepository sources;
@@ -46,19 +50,24 @@ public class ScheduleService {
     }
 
     public Schedule create(UUID owner, Schedule.Plan p) {
+        changes.mark(owner);
         var s = new Schedule();
         s.ownerId = owner;
         configure(s, p);
-        return schedules.save(s);
+        schedules.save(s);
+        audit.record(owner, Area.SCHEDULES, "Created schedule", s.id, s.plan.name());
+        return s;
     }
 
     public Schedule edit(UUID owner, UUID id, UUID runId, Schedule.Plan p) {
+        changes.mark(owner);
         var s = lock(owner, id);
         if (!s.active || s.failure != null || !s.runId.equals(runId)) {
             throw new ResponseStatusException(CONFLICT, "Schedule changed. Refresh and reopen it before editing.");
         }
         configure(s, p);
         events.save(new PostingEvent(s, "EDITED", null));
+        audit.record(owner, Area.SCHEDULES, "Updated schedule", s.id, s.plan.name());
         return s;
     }
 
@@ -140,18 +149,22 @@ public class ScheduleService {
     }
 
     public void stop(UUID owner, UUID id) {
+        changes.mark(owner);
         var s = lock(owner, id);
         require(s.active && s.failure == null, "Resolve the pending occurrence first.");
         events.save(new PostingEvent(s, "STOPPED", null));
+        audit.record(owner, Area.SCHEDULES, "Stopped schedule", s.id, s.plan.name());
         s.active = false;
     }
 
     public void run(UUID owner, UUID id, UUID run, Instant now) {
         var s = lock(owner, id);
         if (s.active && s.failure == null && s.runId.equals(run) && !s.nextRun.isAfter(now)) {
+            changes.mark(owner);
             if (Boolean.TRUE.equals(s.automatic) && s.plan.action() == CONTRIBUTION && s.plan.amount() == null) {
                 s.failure = "Enter the actual Savings Scheme contribution amount.";
                 events.save(new PostingEvent(s, "AWAITING_AMOUNT", null));
+                audit.record(owner, Area.SCHEDULES, "Contribution amount required", s.id, s.plan.name());
                 return;
             }
             post(s, s.plan.sourceId(), s.plan.paymentId(), "POSTED", null);
@@ -161,11 +174,14 @@ public class ScheduleService {
     public void fail(UUID owner, UUID id, UUID run, String message) {
         var s = lock(owner, id);
         if (!s.active || !s.runId.equals(run) || s.failure != null) return;
+        changes.mark(owner);
         s.failure = message;
         events.save(new PostingEvent(s, "FAILED", null));
+        audit.record(owner, Area.SCHEDULES, "Scheduled transaction failed", s.id, s.plan.name());
     }
 
     public void resolve(UUID owner, UUID id, UUID run, boolean skip, UUID source, UUID payment, java.math.BigDecimal amount) {
+        changes.mark(owner);
         var s = lock(owner, id);
         if (s.failure == null || !s.runId.equals(run)) throw new ResponseStatusException(CONFLICT, "Occurrence already handled.");
         if (skip) {
@@ -180,6 +196,13 @@ public class ScheduleService {
 
     private void finish(Schedule s, String outcome, UUID transactionId, boolean done) {
         events.save(new PostingEvent(s, outcome, transactionId));
+        String action = switch (outcome) {
+            case "SKIPPED" -> "Skipped scheduled occurrence";
+            case "ALREADY_PAID" -> "Scheduled payment already covered";
+            case "RETRIED" -> "Retried scheduled payment";
+            default -> "Posted scheduled transaction";
+        };
+        audit.record(s.ownerId, Area.SCHEDULES, action, s.id, s.plan.name());
         s.queue(done ? null : s.plan.after(s.dueDate));
     }
 

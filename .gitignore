@@ -52,3 +52,11 @@ application-local.properties
 # Temporary files
 *.tmp
 *.swp
+
+# Local TLS material and mounted secrets
+secrets/
+*.key
+*.p12
+*.pfx
+*.jks
+*.pem

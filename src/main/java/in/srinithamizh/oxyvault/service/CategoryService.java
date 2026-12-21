@@ -1,5 +1,7 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.dto.CategoryRequest;
 import in.srinithamizh.oxyvault.dto.CategoryResponse;
 import in.srinithamizh.oxyvault.entity.Category;
@@ -23,6 +25,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class CategoryService {
+    private final AuditLog audit;
+    private final FinanceChanges changes;
 
     private final CategoryRepository categoryRepository;
     private final TransactionRepository transactionRepository;
@@ -41,6 +45,7 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponse createCategory(UUID userId, CategoryRequest request) {
+        changes.mark(userId);
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Category category = Category.builder()
@@ -49,12 +54,15 @@ public class CategoryService {
                 .type(request.type())
                 .build();
         var saved = categoryRepository.save(category);
+        audit.record(userId, Area.SETTINGS, "Created category", saved.getId(),
+                saved.getName());
         log.info("Created category id={} for user id={}", saved.getId(), userId);
         return toResponse(saved);
     }
 
     @Transactional
     public CategoryResponse updateCategory(UUID userId, UUID categoryId, CategoryRequest request) {
+        changes.mark(userId);
         Category category = findOwnedCategory(userId, categoryId);
         if (category.getType() != request.type() && transactionRepository.existsByCategoryId(categoryId)) {
             throw new TransactionReferenceConflictException(
@@ -63,12 +71,15 @@ public class CategoryService {
         }
         category.setName(request.name().trim());
         category.setType(request.type());
+        audit.record(userId, Area.SETTINGS, "Updated category", category.getId(),
+                category.getName());
         log.info("Updated category id={} for user id={}", categoryId, userId);
         return toResponse(category);
     }
 
     @Transactional
     public void deleteCategory(UUID userId, UUID categoryId) {
+        changes.mark(userId);
         Category category = findOwnedCategory(userId, categoryId);
         if (transactionRepository.existsByCategoryId(categoryId)) {
             throw new TransactionReferenceConflictException(
@@ -77,6 +88,8 @@ public class CategoryService {
             );
         }
         categoryRepository.delete(category);
+        audit.record(userId, Area.SETTINGS, "Deleted category", category.getId(),
+                category.getName());
         log.info("Deleted category id={} for user id={}", categoryId, userId);
     }
 

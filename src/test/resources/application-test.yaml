@@ -22,3 +22,9 @@ jwt:
 
 cors:
   allowed-origins: http://localhost:3000
+
+# Integration fixtures create many independent users from MockMvc's loopback IP.
+security:
+  limits:
+    login: 1000
+    register: 1000

@@ -1,6 +1,5 @@
 package in.srinithamizh.oxyvault;
 
-import com.jayway.jsonpath.JsonPath;
 import in.srinithamizh.oxyvault.enums.Role;
 import in.srinithamizh.oxyvault.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -56,15 +55,14 @@ class AuthIntegrationTest {
                 {"identifier":"%s","password":"%s"}
                 """.formatted(identifier, password);
 
-        return mockMvc.perform(post("/auth/login").contentType(APPLICATION_JSON).content(body));
+        return mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON).content(body));
     }
 
     private String loginAndGetToken(String identifier, String password) throws Exception {
         String response = attemptLogin(identifier, password)
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-
-        return JsonPath.read(response, "$.accessToken");
+                .andReturn().getResponse().getCookie("oxyvault-session").getValue();
+        return response;
     }
 
     // Regression: tokenVersion used to be unique, and the builder inserted null, so registration failed.
@@ -95,7 +93,7 @@ class AuthIntegrationTest {
     }
 
     @Test
-    void loginWithUsernameReturnsToken() throws Exception {
+    void loginWithUsernameReturnsEmptyBody() throws Exception {
         String firstname = uniqueName();
         String lastname = uniqueName();
         String username = uniqueName();
@@ -103,7 +101,7 @@ class AuthIntegrationTest {
 
         attemptLogin(username, PASSWORD)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().string(""));
     }
 
     // Regression: emails are stored lower-cased, but login used to compare the identifier as typed.
@@ -142,7 +140,7 @@ class AuthIntegrationTest {
         String username = uniqueName();
         register(firstname, lastname, username, PASSWORD).andExpect(status().isCreated());
 
-        mockMvc.perform(post("/auth/login")
+        mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
                         .header("Authorization", "Bearer not-a-valid-token")
                         .contentType(APPLICATION_JSON)
                         .content("{\"identifier\":\"" + username + "\",\"password\":\"" + PASSWORD + "\"}"))
@@ -196,6 +194,8 @@ class AuthIntegrationTest {
         register(uniqueName(), uniqueName(), targetUsername, PASSWORD).andExpect(status().isCreated());
         var target = userRepository.findByUsername(targetUsername).orElseThrow();
         String targetToken = loginAndGetToken(targetUsername, PASSWORD);
+        long beforeRoleChange = userRepository.findById(admin.getId()).orElseThrow().getAccountRevision();
+        org.junit.jupiter.api.Assertions.assertTrue(beforeRoleChange > 0, "registration should notify admins");
 
         mockMvc.perform(patch("/admin/users/{userId}/role", target.getId())
                         .header("Authorization", "Bearer " + adminToken)
@@ -205,6 +205,10 @@ class AuthIntegrationTest {
                 .andExpect(jsonPath("$.role").value("ADMIN"))
                 .andExpect(jsonPath("$.username").value(targetUsername));
 
+        org.junit.jupiter.api.Assertions.assertEquals(beforeRoleChange + 1,
+                userRepository.findById(admin.getId()).orElseThrow().getAccountRevision());
+        org.junit.jupiter.api.Assertions.assertEquals(2,
+                userRepository.findById(target.getId()).orElseThrow().getAccountRevision());
         mockMvc.perform(get("/admin/users")
                         .header("Authorization", "Bearer " + targetToken))
                 .andExpect(status().isOk());
@@ -277,5 +281,26 @@ class AuthIntegrationTest {
 
         mockMvc.perform(post("/auth/logout").header("Authorization", "Bearer " + newToken))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void browserSessionRequiresCsrfHeaderAndRevokesOnLogout() throws Exception {
+        String name = uniqueName();
+        register("Jane", "Smith", name, PASSWORD).andExpect(status().isCreated());
+        mockMvc.perform(post("/auth/login")).andExpect(status().isForbidden());
+        var response = attemptLogin(name, PASSWORD).andExpect(status().isOk()).andReturn().getResponse();
+        var cookie = response.getCookie("oxyvault-session");
+        org.junit.jupiter.api.Assertions.assertTrue(cookie.isHttpOnly());
+        org.junit.jupiter.api.Assertions.assertTrue(response.getHeader("Set-Cookie").contains("SameSite=Strict"));
+        mockMvc.perform(get("/profile").cookie(cookie)).andExpect(status().isOk());
+        mockMvc.perform(get("/profile").cookie(cookie).header("X-OxyVault-User", "another"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/auth/logout").cookie(cookie)).andExpect(status().isForbidden());
+        mockMvc.perform(post("/auth/logout").cookie(cookie).header("X-OxyVault-Client", "web")
+                .header("Origin", "https://untrusted.example")).andExpect(status().isForbidden());
+        var logout = mockMvc.perform(post("/auth/logout").cookie(cookie).header("X-OxyVault-Client", "web"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        org.junit.jupiter.api.Assertions.assertEquals(0, logout.getCookie("oxyvault-session").getMaxAge());
+        mockMvc.perform(get("/profile").cookie(cookie)).andExpect(status().isUnauthorized());
     }
 }

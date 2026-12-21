@@ -1,0 +1,3 @@
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_revision bigint NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS theme_mode varchar(12);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS accent varchar(12);

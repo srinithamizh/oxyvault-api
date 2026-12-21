@@ -1,5 +1,7 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import org.springframework.security.authentication.BadCredentialsException;
 import in.srinithamizh.oxyvault.dto.AuthRequest;
 import in.srinithamizh.oxyvault.dto.AuthResponse;
 import in.srinithamizh.oxyvault.dto.RegisterRequest;
@@ -26,8 +28,10 @@ import java.util.Locale;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+    private final AuditLog audit;
 
     private final UserRepository userRepository;
+    private final AccountChanges accountChanges;
 
     private final PasswordEncoder passwordEncoder;
 
@@ -60,6 +64,8 @@ public class AuthService {
 
         try {
             userRepository.saveAndFlush(user);
+            accountChanges.directoryChanged(null);
+            audit.registered(user.getId());
             log.info("Registered user id={}", user.getId());
         } catch (DataIntegrityViolationException e) {
             // Two concurrent registrations can both pass the exists checks above;
@@ -70,8 +76,17 @@ public class AuthService {
     }
 
     public AuthResponse login(AuthRequest request) {
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.identifier().trim(), request.password()));
+        String identifier = request.identifier().trim();
+        Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(identifier, request.password()));
+        } catch (BadCredentialsException invalid) {
+            var user = identifier.contains("@") ? userRepository.findByEmail(identifier.toLowerCase(Locale.ROOT))
+                    : userRepository.findByUsername(identifier);
+            user.ifPresent(account -> audit.signIn(account.getId(), false));
+            throw invalid;
+        }
 
         // The principal was already loaded during authentication, so no second user query is needed.
         // instanceof is false for null, so this also covers the null case.
@@ -79,6 +94,7 @@ public class AuthService {
             throw new IllegalStateException("Unexpected principal after successful authentication");
         }
 
+        audit.signIn(principal.getId(), true);
         log.info("Successful login for user id={}", principal.getId());
         return new AuthResponse(jwtService.generateToken(principal));
     }
@@ -93,6 +109,7 @@ public class AuthService {
         if (userRepository.incrementTokenVersion(username) == 0) {
             throw new UserNotFoundException("User not found");
         }
+        accountChanges.sessionRevoked(username);
         log.info("Revoked active tokens during logout");
     }
 }

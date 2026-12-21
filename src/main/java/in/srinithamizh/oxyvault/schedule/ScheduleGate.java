@@ -30,6 +30,6 @@ class ScheduleGate implements WebMvcConfigurer {
                 response.getWriter().write("{\"message\":\"Resolve the failed scheduled transaction first.\"}");
                 return false;
             }
-        }).excludePathPatterns("/auth/**", "/error", "/profile", "/health", "/schedules/notifications", "/schedules/*/resolve");
+        }).excludePathPatterns("/auth/**", "/finance/changes", "/changes", "/changes/ws", "/profile/appearance", "/error", "/profile", "/health", "/schedules/notifications", "/schedules/*/resolve");
     }
 }

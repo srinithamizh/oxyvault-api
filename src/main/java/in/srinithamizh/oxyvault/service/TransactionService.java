@@ -1,5 +1,7 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.dto.LoanRequest;
 import in.srinithamizh.oxyvault.entity.Loan;
 import in.srinithamizh.oxyvault.enums.Currency;
@@ -49,6 +51,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Slf4j
 public class TransactionService {
+    private final AuditLog audit;
+    private final FinanceChanges changes;
 
     private final EntityManager entityManager;
     private final in.srinithamizh.oxyvault.repository.LoanRepository loans;
@@ -144,6 +148,7 @@ public class TransactionService {
     @Transactional
     public TransactionResponse createTransaction(UUID userId, TransactionRequest request, Instant scheduledAt,
                                                  CategoryType expectedType) {
+        changes.mark(userId);
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Source source = lockOwnedSources(userId, List.of(request.sourceId())).get(request.sourceId());
@@ -166,15 +171,19 @@ public class TransactionService {
                 .additionalInfo(request.additionalInfo())
                 .build();
         Transaction savedTransaction = transactionRepository.save(transaction);
+        audit.record(userId, Area.FINANCE, "Created transaction", savedTransaction.getId(),
+                auditSummary(savedTransaction));
         log.info("Created transaction id={} for user id={}", savedTransaction.getId(), userId);
         return toResponse(savedTransaction);
     }
 
     @Transactional
     public TransactionResponse updateTransaction(UUID userId, UUID transactionId, TransactionRequest request) {
+        changes.mark(userId);
         Transaction transaction = transactionRepository.findByIdAndUserIdForUpdate(transactionId, userId)
                 .orElseThrow(() -> new TransactionNotFoundException("Transaction not found"));
         requireManual(transaction);
+        String before = auditSummary(transaction);
         Source oldSource = transaction.getSource();
         Category oldCategory = transaction.getCategory();
         Map<UUID, Source> sources = lockOwnedSources(userId, List.of(oldSource.getId(), request.sourceId()));
@@ -198,12 +207,16 @@ public class TransactionService {
         transaction.setCategory(category);
         transaction.setCurrency(request.currency());
         transaction.setAdditionalInfo(request.additionalInfo());
+        String after = auditSummary(transaction);
+        audit.record(userId, Area.FINANCE, "Updated transaction", transaction.getId(),
+                before.equals(after) ? after : before + " → " + after);
         log.info("Updated transaction id={} for user id={}", transactionId, userId);
         return toResponse(transaction);
     }
 
     @Transactional
     public void deleteTransaction(UUID userId, UUID transactionId) {
+        changes.mark(userId);
         Transaction transaction = transactionRepository.findByIdAndUserIdForUpdate(transactionId, userId)
                 .orElseThrow(() -> new TransactionNotFoundException("Transaction not found"));
         requireManual(transaction);
@@ -212,7 +225,14 @@ public class TransactionService {
         BigDecimal balanceEffect = transactionBalanceEffect(transaction.getAmount(), transaction.getCategory().getType());
         applyBalanceChange(source, balanceEffect.negate());
         transactionRepository.delete(transaction);
+        audit.record(userId, Area.FINANCE, "Deleted transaction", transaction.getId(),
+                auditSummary(transaction));
         log.info("Deleted transaction id={} for user id={}", transactionId, userId);
+    }
+
+    private static String auditSummary(Transaction transaction) {
+        return transaction.getCurrency() + " " + transaction.getAmount().toPlainString()
+                + " · " + transaction.getSource().getName() + " · " + transaction.getCategory().getName();
     }
 
     Transaction postLoan(Loan loan, LoanRequest.Movement movement, boolean income, String label,

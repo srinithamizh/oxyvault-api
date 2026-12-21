@@ -1,5 +1,7 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.dto.LoanRequest;
 import in.srinithamizh.oxyvault.entity.*;
 import in.srinithamizh.oxyvault.enums.LoanDirection;
@@ -25,6 +27,8 @@ import static org.springframework.http.HttpStatus.*;
 @Transactional
 @RequiredArgsConstructor
 public class LoanService {
+    private final AuditLog audit;
+    private final FinanceChanges changes;
     private final LoanRepository loans;
     private final LoanSchedules schedules;
     private final TransactionService transactions;
@@ -39,6 +43,7 @@ public class LoanService {
     }
 
     public Loan create(UUID userId, LoanRequest request) {
+        changes.mark(userId);
         // Serialize opening entries per owner so a retried submission cannot move money twice.
         entityManager.find(User.class, userId, LockModeType.PESSIMISTIC_WRITE);
         var movement = request.movement();
@@ -76,6 +81,8 @@ public class LoanService {
                 : borrowed ? "Loan Received" : "Money Lent";
         var opening = transactions.postLoan(loan, movement, borrowed, label, loan.getPrincipal(), BigDecimal.ZERO);
         loan.setOpeningTransactionId(opening.getId());
+        audit.record(userId, Area.FINANCE, loan.getKind() == null ? "Created loan" : "Created investment",
+                loan.getId(), loan.getName() + " · INR " + loan.getPrincipal().toPlainString());
         schedules.synchronize(loan, movement.timeZone(), null);
         return loan;
     }
@@ -89,6 +96,7 @@ public class LoanService {
     }
 
     private Loan pay(UUID userId, UUID id, LoanRequest.Repayment request, boolean investmentOnly) {
+        changes.mark(userId);
         entityManager.find(User.class, userId, LockModeType.PESSIMISTIC_WRITE);
         Loan loan = loans.findByIdAndUserId(id, userId)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Loan not found"));
@@ -219,6 +227,9 @@ public class LoanService {
                 ? loan.getOutstanding().subtract(principal) : loan.getOutstanding().add(principal));
         if (loan.getOutstanding().signum() == 0) loan.setSettledOn(movement.date());
         loans.flush();
+        audit.record(loan.getUserId(), Area.FINANCE, loan.getKind() == null ? "Recorded loan payment"
+                        : request.contributionNumber() != null ? "Recorded contribution" : "Recorded payout",
+                loan.getId(), loan.getName() + " · INR " + posted.getAmount().toPlainString());
         if (movement.scheduledAt() == null) schedules.synchronize(loan, movement.timeZone(), posted);
         return loan;
     }

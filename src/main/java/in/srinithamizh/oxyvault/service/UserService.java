@@ -1,5 +1,9 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.audit.AuditLog;
+import in.srinithamizh.oxyvault.security.UserPrincipal;
+import org.springframework.security.core.context.SecurityContextHolder;
+import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.dto.UserProfile;
 import in.srinithamizh.oxyvault.entity.User;
 import in.srinithamizh.oxyvault.enums.Role;
@@ -19,9 +23,11 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @Slf4j
 public class UserService {
+    private final AuditLog audit;
     private static final int MAX_PAGE_SIZE = 100;
 
     private final UserRepository userRepository;
+    private final AccountChanges accountChanges;
 
     public Page<UserProfile> getAllUsers(Pageable pageable) {
         Pageable boundedPageable = PageRequest.of(
@@ -38,6 +44,16 @@ public class UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Role previousRole = user.getRole();
+        if (role != previousRole) {
+            accountChanges.directoryChanged(userId);
+            String change = previousRole + " → " + role;
+            audit.record(userId, Area.SECURITY, "Changed account role", userId, change);
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.getPrincipal() instanceof UserPrincipal admin
+                    && !admin.getId().equals(userId)) {
+                audit.record(admin.getId(), Area.SECURITY, "Changed user role", userId, user.getUsername() + " · " + change);
+            }
+        }
         user.setRole(role);
         log.info("Updated role for user id={} from {} to {}", userId, previousRole, role);
 

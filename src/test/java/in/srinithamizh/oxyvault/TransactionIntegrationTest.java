@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault;
 
+import in.srinithamizh.oxyvault.service.AccountSubscriptions;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,10 +11,14 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,6 +33,117 @@ class TransactionIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private AccountSubscriptions changes;
+
+    @Test
+    void onlyCommittedChangesForTheSignedInOwnerWakeWaitingDevices() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String other = registerAndLogin(uniqueName());
+        var waiting = mockMvc.perform(get("/finance/changes").param("since", "0.1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+        var secondDevice = mockMvc.perform(get("/finance/changes").param("since", "0.1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(request().asyncStarted()).andReturn();
+        createSource(other);
+        mockMvc.perform(delete("/sources/" + UUID.randomUUID()).header("Authorization", "Bearer " + token))
+                .andExpect(status().is4xxClientError());
+        changes.checkChanges();
+        assertThrows(IllegalStateException.class, () -> waiting.getAsyncResult(5));
+        createSource(token);
+        changes.checkChanges();
+        mockMvc.perform(asyncDispatch(secondDevice))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value("1.1"));
+        mockMvc.perform(asyncDispatch(waiting))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value("1.1"));
+    }
+
+    @Test
+    void appearanceChangesMergeAndNotifyOnlyTheOwner() throws Exception {
+        String token = "Bearer " + registerAndLogin(uniqueName());
+        String other = "Bearer " + registerAndLogin(uniqueName());
+        var waiting = mockMvc.perform(get("/changes").param("since", "0.1").header("Authorization", token))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(patch("/profile/appearance").header("Authorization", token)
+                        .contentType(APPLICATION_JSON).content("{\"mode\":\"dark\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/profile/appearance").header("Authorization", token)
+                        .contentType(APPLICATION_JSON).content("{\"accent\":\"blue\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mode").value("dark"));
+        mockMvc.perform(patch("/profile/appearance").header("Authorization", token)
+                        .contentType(APPLICATION_JSON).content("{\"mode\":\"invalid\"}"))
+                .andExpect(status().isBadRequest());
+        changes.checkChanges();
+        mockMvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value("0.3"));
+        mockMvc.perform(get("/profile/appearance").header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accent").value("blue"));
+        mockMvc.perform(get("/profile/appearance").header("Authorization", other))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accent").doesNotExist());
+    }
+
+    @Autowired
+    private in.srinithamizh.oxyvault.controller.AccountSocket socket;
+
+    @Test
+    void socketAuthenticatesBeforeSendingOwnerRevisionsAndClosesOnLogout() throws Exception {
+        var session = org.mockito.Mockito.mock(org.springframework.web.socket.WebSocketSession.class);
+        org.mockito.Mockito.when(session.getId()).thenReturn("test-session");
+        org.mockito.Mockito.when(session.isOpen()).thenReturn(true);
+        socket.afterConnectionEstablished(session);
+        socket.handleMessage(session, new org.springframework.web.socket.TextMessage("invalid"));
+        org.mockito.Mockito.verify(session).close(org.mockito.ArgumentMatchers.argThat(status -> status.getCode() == 4401));
+        org.mockito.Mockito.verify(session, org.mockito.Mockito.never()).sendMessage(org.mockito.ArgumentMatchers.any());
+
+        String token = registerAndLogin(uniqueName());
+        socket.afterConnectionEstablished(session);
+        socket.handleMessage(session, new org.springframework.web.socket.TextMessage(token));
+        createSource(registerAndLogin(uniqueName()));
+        changes.checkChanges();
+        org.mockito.Mockito.verify(session).sendMessage(new org.springframework.web.socket.TextMessage("0.1"));
+        createSource(token);
+        changes.checkChanges();
+        changes.checkChanges();
+        org.mockito.Mockito.verify(session).sendMessage(new org.springframework.web.socket.TextMessage("1.1"));
+        mockMvc.perform(post("/auth/logout").header("Authorization", "Bearer " + token))
+                .andExpect(status().is2xxSuccessful());
+        changes.checkChanges();
+        org.mockito.Mockito.verify(session, org.mockito.Mockito.times(2)).close(
+                org.mockito.ArgumentMatchers.argThat(status -> status.getCode() == 4401));
+        socket.afterConnectionClosed(session, org.springframework.web.socket.CloseStatus.NORMAL);
+    }
+
+    @Test
+    void auditLogsArePrivateReadOnlyAndIncludeFailedSignInsWithoutCredentials() throws Exception {
+        String name = uniqueName();
+        String owner = "Bearer " + registerAndLogin(name);
+        String other = "Bearer " + registerAndLogin(uniqueName());
+        mockMvc.perform(get("/audit-logs")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON)
+                .content("{\"identifier\":\"" + name + "\",\"password\":\"Wrong!Pass123\"}"))
+                .andExpect(status().isUnauthorized());
+        String response = mockMvc.perform(get("/audit-logs").header("Authorization", owner)
+                        .param("area", "SECURITY").param("size", "2"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(3))
+                .andExpect(jsonPath("$.content[0].action").value("Failed sign-in attempt"))
+                .andExpect(jsonPath("$.content[0].actor").value("Unknown"))
+                .andExpect(jsonPath("$.content[1].action").value("Signed in"))
+                .andExpect(jsonPath("$.content[1].ownerId").doesNotExist())
+                .andExpect(jsonPath("$.content[1].actorId").doesNotExist())
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertFalse(response.contains("Wrong!Pass123") || response.contains(PASSWORD));
+        mockMvc.perform(get("/audit-logs").header("Authorization", owner).param("page","1").param("size","2"))
+                .andExpect(jsonPath("$.content[0].action").value("Account registered"));
+        mockMvc.perform(get("/audit-logs").header("Authorization", other))
+                .andExpect(jsonPath("$.page.totalElements").value(2));
+        mockMvc.perform(get("/audit-logs").header("Authorization", owner).param("size","101"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(delete("/audit-logs").header("Authorization", owner))
+                .andExpect(status().isMethodNotAllowed());
+    }
+
     private static String uniqueName() {
         return "user" + UUID.randomUUID().toString().substring(0, 8);
     }
@@ -41,14 +157,14 @@ class TransactionIntegrationTest {
                                 """.formatted(username, username, PASSWORD)))
                 .andExpect(status().isCreated());
 
-        String loginResponse = mockMvc.perform(post("/auth/login")
+        String loginResponse = mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
                         .contentType(APPLICATION_JSON)
                         .content("""
                                 {"identifier":"%s","password":"%s"}
                                 """.formatted(username, PASSWORD)))
                 .andExpect(status().isOk())
-                .andReturn().getResponse().getContentAsString();
-        return JsonPath.read(loginResponse, "$.accessToken");
+                .andReturn().getResponse().getCookie("oxyvault-session").getValue();
+        return loginResponse;
     }
 
     @Test
@@ -96,6 +212,15 @@ class TransactionIntegrationTest {
         mockMvc.perform(get("/transactions").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").isEmpty());
+        String logs = mockMvc.perform(get("/audit-logs").param("area", "FINANCE")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.totalElements").value(2))
+                .andExpect(jsonPath("$.content[0].action").value("Deleted transaction"))
+                .andExpect(jsonPath("$.content[0].targetId").value(transactionId))
+                .andExpect(jsonPath("$.content[1].action").value("Created transaction"))
+                .andExpect(jsonPath("$.content[1].actor").value("You"))
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertFalse(logs.contains("Merchant: Cafe"));
     }
 
     @Test
