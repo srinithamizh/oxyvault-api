@@ -14,8 +14,23 @@ import static in.srinithamizh.oxyvault.schedule.Schedule.Action.*;
 @RequiredArgsConstructor
 public class LoanSchedules {
     private final ScheduleRepository schedules;
+    private final in.srinithamizh.oxyvault.audit.AuditLog audit;
     private final EventRepository history;
     private final TransactionRepository transactions;
+
+    public void stopConfirmed(Loan loan, java.util.Set<java.util.UUID> confirmedRuns) {
+        var linked = schedules.findByOwnerIdAndPlanLoanIdAndActiveTrue(loan.getUserId(), loan.getId());
+        if (linked.size() != confirmedRuns.size() || linked.stream().anyMatch(s -> !confirmedRuns.contains(s.runId))) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Linked schedules changed. Close this dialog and review them again.");
+        }
+        for (var schedule : linked) {
+            history.save(new PostingEvent(schedule, "STOPPED", null));
+            schedule.queue(null);
+            audit.record(loan.getUserId(), in.srinithamizh.oxyvault.audit.AuditEntry.Area.SCHEDULES,
+                    "Stopped linked schedule", schedule.id, schedule.plan.name());
+        }
+    }
 
     // Called under the owner lock in the transaction that records the movement.
     public void synchronize(Loan loan, ZoneId zone, Transaction movement) {

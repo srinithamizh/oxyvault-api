@@ -4,6 +4,7 @@ import in.srinithamizh.oxyvault.audit.AuditEntry.Area;
 import in.srinithamizh.oxyvault.audit.AuditLog;
 import in.srinithamizh.oxyvault.dto.TransactionRequest;
 import in.srinithamizh.oxyvault.entity.*;
+import in.srinithamizh.oxyvault.entity.ExpensePlan.Status;
 import in.srinithamizh.oxyvault.enums.CategoryType;
 import in.srinithamizh.oxyvault.enums.Currency;
 import in.srinithamizh.oxyvault.security.UserPrincipal;
@@ -43,7 +44,8 @@ public class ExpensePlanController {
                           @NotNull UUID sourceId, UUID paymentId, @NotNull UUID categoryId,
                           @Positive @Digits(integer = 17, fraction = 2) BigDecimal expectedRemaining) {}
     public record Plan(UUID id, String name, BigDecimal incomeReceived, BigDecimal expensePaid,
-                       BigDecimal toReceive, BigDecimal toPay) {}
+                       BigDecimal toReceive, BigDecimal toPay, Status status, Instant closedAt) {}
+    public record ChangeStatus(@NotNull Status expectedStatus, @NotNull Status status) {}
     public record Entry(UUID id, UUID itemId, String description, BigDecimal amount, Instant createdAt,
                         String source, String category, CategoryType kind) {}
     public record Item(UUID id, String title, CategoryType kind, BigDecimal total, LocalDate dueDate,
@@ -62,7 +64,7 @@ public class ExpensePlanController {
     public List<Plan> list(@AuthenticationPrincipal UserPrincipal user) {
         // Aggregate payments first so an advance and settlement only count the item total once.
         return jdbc.query("""
-                select p.id, p.name,
+                select p.id, p.name, p.status, p.closed_at,
                        sum(case when i.kind = 'INCOME' then coalesce(t.paid, 0) else 0 end) as received,
                        sum(case when i.kind = 'EXPENSE' then coalesce(t.paid, 0) else 0 end) as paid,
                        sum(case when i.kind = 'INCOME' then i.total - coalesce(t.paid, 0)
@@ -78,10 +80,11 @@ public class ExpensePlanController {
                     where x.user_id = ? group by x.plan_item_id
                 ) t on t.plan_item_id = i.id
                 where p.user_id = ?
-                group by p.id, p.name order by p.name, p.id
+                group by p.id, p.name, p.status, p.closed_at order by p.closed_at nulls first, p.name, p.id
                 """, (rs, row) -> new Plan(rs.getObject("id", UUID.class), rs.getString("name"),
                         rs.getBigDecimal("received"), rs.getBigDecimal("paid"),
-                        rs.getBigDecimal("receivable"), rs.getBigDecimal("payable")), user.getId(), user.getId());
+                        rs.getBigDecimal("receivable"), rs.getBigDecimal("payable"),
+                        Status.valueOf(rs.getString("status")), Optional.ofNullable(rs.getTimestamp("closed_at")).map(java.sql.Timestamp::toInstant).orElse(null)), user.getId(), user.getId());
     }
 
     @PostMapping
@@ -93,7 +96,67 @@ public class ExpensePlanController {
         plan.user = em.getReference(User.class, user.getId());
         em.persist(plan);
         audit.record(user.getId(), Area.FINANCE, "Created expense plan", plan.id, plan.name);
-        return new Plan(plan.id, plan.name, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        return new Plan(plan.id, plan.name, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, plan.status, null);
+    }
+
+    @PutMapping("/{id}/status")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changeStatus(@AuthenticationPrincipal UserPrincipal user, @PathVariable UUID id,
+                             @Valid @RequestBody ChangeStatus input) {
+        changes.mark(user.getId());
+        var plan = owned(user.getId(), id);
+        if (plan.status != input.expectedStatus() || plan.isActive() == (input.status() == Status.ACTIVE))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Plan status changed. Refresh and try again.");
+        plan.status = input.status();
+        plan.closedAt = plan.isActive() ? null : Instant.now();
+        String action = switch (plan.status) {
+            case ACTIVE -> "Reopened expense plan";
+            case COMPLETED -> "Completed expense plan";
+            case CANCELLED -> "Cancelled expense plan";
+        };
+        audit.record(user.getId(), Area.FINANCE, action, id, plan.name);
+    }
+
+    private ExpensePlan activePlan(UUID owner, UUID id) {
+        var plan = owned(owner, id);
+        if (!plan.isActive())
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Reopen this plan before making changes.");
+        return plan;
+    }
+
+    @PutMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void rename(@AuthenticationPrincipal UserPrincipal user, @PathVariable UUID id,
+                       @Valid @RequestBody Name input) {
+        changes.mark(user.getId());
+        var plan = activePlan(user.getId(), id);
+        String name = input.name().strip();
+        if (name.equals(plan.name)) return;
+        // Keep generated references current without overwriting notes edited in Reports.
+        em.createQuery("""
+                update Transaction t set t.additionalInfo = :newNote
+                where t.user.id = :owner and t.additionalInfo = :oldNote
+                and t.planItem.id in (select i.id from PlanItem i where i.plan = :plan)
+                """).setParameter("owner", user.getId()).setParameter("plan", plan)
+                .setParameter("oldNote", "Expense plan: " + plan.name)
+                .setParameter("newNote", "Expense plan: " + name).executeUpdate();
+        audit.record(user.getId(), Area.FINANCE, "Renamed expense plan", id, plan.name + " to " + name);
+        plan.name = name;
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal UserPrincipal user, @PathVariable UUID id) {
+        changes.mark(user.getId());
+        var plan = owned(user.getId(), id);
+        // Detach posted entries before removing the planning data. Their balance effects remain intact.
+        em.createQuery("""
+                update Transaction t set t.planItem = null where t.user.id = :owner
+                and t.planItem.id in (select i.id from PlanItem i where i.plan = :plan)
+                """).setParameter("owner", user.getId()).setParameter("plan", plan).executeUpdate();
+        em.createQuery("delete from PlanItem i where i.plan = :plan").setParameter("plan", plan).executeUpdate();
+        em.remove(plan);
+        audit.record(user.getId(), Area.FINANCE, "Deleted expense plan", id, plan.name);
     }
 
     private ExpensePlan owned(UUID owner, UUID id) {
@@ -142,7 +205,7 @@ public class ExpensePlanController {
                                  @Valid @RequestBody NewItem input) {
         changes.mark(user.getId());
         var item = new PlanItem();
-        item.plan = owned(user.getId(), id);
+        item.plan = activePlan(user.getId(), id);
         item.title = input.title().strip();
         item.kind = input.kind();
         item.total = input.total();
@@ -177,7 +240,7 @@ public class ExpensePlanController {
     }
 
     private PlanItem findItem(UserPrincipal user, UUID id, UUID itemId) {
-        var plan = owned(user.getId(), id);
+        var plan = activePlan(user.getId(), id);
         var item = em.createQuery("from PlanItem i where i.plan = :plan and i.id = :id", PlanItem.class)
                 .setParameter("plan", plan).setParameter("id", itemId).getSingleResultOrNull();
         if (item == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Plan item not found.");

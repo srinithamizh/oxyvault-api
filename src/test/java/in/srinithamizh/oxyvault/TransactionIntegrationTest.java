@@ -1264,4 +1264,124 @@ class TransactionIntegrationTest {
                 .andExpect(jsonPath("$[1].adjustments").isEmpty());
 
     }
+    @Test
+    void onlyOwnerCanRenameAndDeletePlanAndPostedMoneyIsPreserved() throws Exception {
+        var token = registerAndLogin(uniqueName());
+        var auth = "Bearer " + token;
+        var other = "Bearer " + registerAndLogin(uniqueName());
+        String id = JsonPath.read(mockMvc.perform(post("/plans").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content("{\"name\":\"Wedding\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+        var path = "/plans/" + id;
+        var item = """
+                {"title":"Food","kind":"EXPENSE","total":300,"advance":{"amount":100,"sourceId":"%s","categoryId":"%s"}}
+                """.formatted(createSource(token), createCategory(token));
+        mockMvc.perform(post(path + "/items").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(item)).andExpect(status().isCreated());
+        var rename = "{\"name\":\" Reception \"}";
+        mockMvc.perform(put(path).header("Authorization", other).contentType(APPLICATION_JSON).content(rename))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(delete(path).header("Authorization", other)).andExpect(status().isNotFound());
+        mockMvc.perform(put(path).header("Authorization", auth).contentType(APPLICATION_JSON).content(rename))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/plans").header("Authorization", auth)).andExpect(jsonPath("$[0].name").value("Reception"))
+                .andExpect(jsonPath("$[0].toPay").value(200));
+        String statusUrl = path + "/status";
+        String complete = """
+                {"expectedStatus":"ACTIVE","status":"COMPLETED"}
+                """;
+        mockMvc.perform(put(statusUrl).header("Authorization", other).contentType(APPLICATION_JSON).content(complete))
+                .andExpect(status().isNotFound());
+        String posted = JsonPath.read(mockMvc.perform(get("/transactions").header("Authorization", auth))
+                .andReturn().getResponse().getContentAsString(), "$.content[0].id");
+        for (String state : new String[]{"COMPLETED", "CANCELLED"}) {
+            var change = complete.replace("COMPLETED", state);
+            mockMvc.perform(put(statusUrl).header("Authorization", auth).contentType(APPLICATION_JSON).content(change))
+                    .andExpect(status().isNoContent());
+            mockMvc.perform(put(statusUrl).header("Authorization", auth).contentType(APPLICATION_JSON).content(change))
+                    .andExpect(status().isConflict());
+            mockMvc.perform(get("/plans").header("Authorization", auth)).andExpect(jsonPath("$[0].status").value(state))
+                    .andExpect(jsonPath("$[0].closedAt").exists());
+            mockMvc.perform(get(path).header("Authorization", auth)).andExpect(jsonPath("$[0].remaining").value(200));
+            mockMvc.perform(post(path + "/items").header("Authorization", auth).contentType(APPLICATION_JSON).content(item))
+                    .andExpect(status().isConflict());
+            mockMvc.perform(delete("/transactions/" + posted).header("Authorization", auth)).andExpect(status().isConflict());
+            assertSourceBalance(token, 900);
+            mockMvc.perform(put(statusUrl).header("Authorization", auth).contentType(APPLICATION_JSON)
+                    .content("{\"expectedStatus\":\"" + state + "\",\"status\":\"ACTIVE\"}"))
+                    .andExpect(status().isNoContent());
+            mockMvc.perform(get("/plans").header("Authorization", auth)).andExpect(jsonPath("$[0].status").value("ACTIVE"))
+                    .andExpect(jsonPath("$[0].closedAt").doesNotExist());
+        }
+        mockMvc.perform(delete(path).header("Authorization", auth)).andExpect(status().isNoContent());
+        mockMvc.perform(get(path).header("Authorization", auth)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/plans").header("Authorization", auth)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/transactions").header("Authorization", auth))
+                .andExpect(jsonPath("$.content[0].additionalInfo").value("Expense plan: Reception"))
+                .andExpect(jsonPath("$.totalExpense").value(100));
+        assertSourceBalance(token, 900);
+    }
+    @Test
+    void deletingRdRequiresConfirmationOfCurrentRunsAndKeepsPostedMoney() throws Exception {
+        String token = registerAndLogin(uniqueName());
+        String auth = "Bearer " + token;
+        String source = createSource(token);
+        String method = createPayment(token);
+        var today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        String body = """
+                {"direction":"DEBIT","kind":"RD","name":"Savings","provider":"Bank","principal":100,
+                 "frequency":"DAILY","contributionCount":2,"movement":%s}
+                """.formatted(movement(source, method).replace("2025-01-01", today.toString()));
+        String id = JsonPath.read(mockMvc.perform(post("/investments").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        String path = "/investments/" + id;
+        mockMvc.perform(delete(path).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"confirmed\":false,\"confirmedRuns\":[]}")).andExpect(status().isBadRequest());
+        mockMvc.perform(delete(path).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content("{\"confirmed\":true,\"confirmedRuns\":[]}")).andExpect(status().isConflict());
+        String run = JsonPath.read(mockMvc.perform(get("/schedules").header("Authorization", auth))
+                .andExpect(jsonPath("$.active[0].plan.loanId").value(id))
+                .andReturn().getResponse().getContentAsString(), "$.active[0].runId");
+        var confirmed = "{\"confirmed\":true,\"confirmedRuns\":[\"" + run + "\"]}";
+        mockMvc.perform(delete(path).header("Authorization", "Bearer " + registerAndLogin(uniqueName()))
+                .contentType(APPLICATION_JSON).content(confirmed)).andExpect(status().isNotFound());
+        mockMvc.perform(delete(path).header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(confirmed)).andExpect(status().isNoContent());
+        worker.tick(java.time.Instant.now().plus(3, java.time.temporal.ChronoUnit.DAYS));
+        mockMvc.perform(get("/investments").header("Authorization", auth)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/schedules").header("Authorization", auth)).andExpect(jsonPath("$.active").isEmpty())
+                .andExpect(jsonPath("$.history[0].outcome").value("STOPPED"));
+        assertSourceBalance(token, 900);
+    }
+
+    @Test
+    void favoritesArePrivateVersionedTemplatesAndNeverMoveMoney() throws Exception {
+        var token = registerAndLogin(uniqueName());
+        var auth = "Bearer " + token;
+        var other = "Bearer " + registerAndLogin(uniqueName());
+        var input = """
+                {"description":"Lunch","kind":"EXPENSE","sourceId":"%s","categoryId":"%s"}
+                """.formatted(createSource(token), createCategory(token));
+        mockMvc.perform(post("/favorites").header("Authorization", other).contentType(APPLICATION_JSON).content(input))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/favorites").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(input.replace("EXPENSE", "INCOME"))).andExpect(status().isBadRequest());
+        String id = JsonPath.read(mockMvc.perform(post("/favorites").header("Authorization", auth)
+                .contentType(APPLICATION_JSON).content(input)).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.version").value(0)).andReturn().getResponse().getContentAsString(), "$.id");
+        var path = "/favorites/" + id;
+        mockMvc.perform(get("/favorites").header("Authorization", other)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(delete(path).param("version", "0").header("Authorization", other)).andExpect(status().isNotFound());
+        var update = input.replace("{", "{\"amount\":1250.50,");
+        mockMvc.perform(put(path).param("version", "0").header("Authorization", auth).contentType(APPLICATION_JSON)
+                .content(update)).andExpect(status().isNoContent());
+        mockMvc.perform(get("/favorites").header("Authorization", auth)).andExpect(jsonPath("$[0].amount").value(1250.50))
+                .andExpect(jsonPath("$[0].version").value(1));
+        mockMvc.perform(delete(path).param("version", "0").header("Authorization", auth)).andExpect(status().isConflict());
+        mockMvc.perform(delete(path).param("version", "1").header("Authorization", auth)).andExpect(status().isNoContent());
+        mockMvc.perform(get("/favorites").header("Authorization", auth)).andExpect(jsonPath("$").isEmpty());
+        mockMvc.perform(get("/transactions").header("Authorization", auth)).andExpect(jsonPath("$.content").isEmpty());
+        assertSourceBalance(token, 1000);
+    }
 }

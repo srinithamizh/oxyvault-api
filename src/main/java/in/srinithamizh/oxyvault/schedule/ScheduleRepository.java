@@ -8,6 +8,7 @@ import java.util.*;
 interface ScheduleRepository extends JpaRepository<Schedule, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Schedule> findByIdAndOwnerId(UUID id, UUID ownerId);
+    List<Schedule> findByOwnerIdAndPlanLoanIdAndActiveTrue(UUID ownerId, UUID loanId);
     List<Schedule> findByOwnerIdAndActiveTrueOrderByNextRun(UUID ownerId);
     List<Schedule> findByOwnerIdAndFailureIsNotNullOrderByNextRun(UUID ownerId);
     boolean existsByOwnerIdAndFailureIsNotNull(UUID ownerId);

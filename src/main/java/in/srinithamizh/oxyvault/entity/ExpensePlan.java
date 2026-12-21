@@ -1,6 +1,7 @@
 package in.srinithamizh.oxyvault.entity;
 
 import jakarta.persistence.*;
+import java.time.Instant;
 import java.util.UUID;
 
 @Entity
@@ -15,4 +16,17 @@ public class ExpensePlan {
 
     @Column(nullable = false, length = 100)
     public String name;
+
+    public enum Status { ACTIVE, COMPLETED, CANCELLED }
+
+    @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.ColumnDefault("'ACTIVE'")
+    @Column(nullable = false, length = 16)
+    public Status status = Status.ACTIVE;
+
+    public Instant closedAt;
+
+    public boolean isActive() {
+        return status == Status.ACTIVE;
+    }
 }

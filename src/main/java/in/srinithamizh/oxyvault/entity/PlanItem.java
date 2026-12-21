@@ -16,6 +16,10 @@ public class PlanItem {
     @JoinColumn(name = "plan_id")
     public ExpensePlan plan;
 
+    public boolean isPlanActive() {
+        return plan.isActive();
+    }
+
     @Column(nullable = false, length = 200)
     public String title;
 

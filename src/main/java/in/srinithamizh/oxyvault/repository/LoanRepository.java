@@ -26,10 +26,10 @@ public interface LoanRepository extends JpaRepository<Loan, UUID> {
         return investmentKinds(owner, ids).stream().collect(Collectors.toMap(InvestmentKind::getId, InvestmentKind::getKind));
     }
 
-    List<Loan> findByUserIdAndKindIsNullOrderByStartDateDesc(UUID userId);
-    List<Loan> findByUserIdAndKindIsNotNullOrderByStartDateDesc(UUID userId);
+    List<Loan> findByUserIdAndDeletedAtIsNullAndKindIsNullOrderByStartDateDesc(UUID userId);
+    List<Loan> findByUserIdAndDeletedAtIsNullAndKindIsNotNullOrderByStartDateDesc(UUID userId);
     @org.springframework.data.jpa.repository.Query("""
-            select l from Loan l where l.outstanding > 0 and l.openingTransactionId is not null
+            select l from Loan l where l.deletedAt is null and l.outstanding > 0 and l.openingTransactionId is not null
               and (l.frequency is not null or l.emi is not null)
               and not exists (select s.id from Schedule s where s.plan.loanId = l.id and s.plan.action <> 'PAYOUT')
             """)
@@ -39,5 +39,6 @@ public interface LoanRepository extends JpaRepository<Loan, UUID> {
     Optional<Loan> findByUserIdAndRequestId(UUID userId, UUID requestId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select l from Loan l where l.id = :id and l.userId = :userId and l.deletedAt is null")
     Optional<Loan> findByIdAndUserId(UUID id, UUID userId);
 }

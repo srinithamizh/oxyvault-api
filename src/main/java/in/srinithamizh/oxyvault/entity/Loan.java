@@ -41,6 +41,7 @@ public class Loan {
     private LocalDate startDate;
     private LocalDate settledOn;
     private UUID openingTransactionId;
+    @JsonIgnore private java.time.Instant deletedAt;
     @Enumerated(EnumType.STRING)
     private DebitKind kind;
     @Enumerated(EnumType.STRING)

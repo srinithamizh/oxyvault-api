@@ -358,6 +358,10 @@ public class TransactionService {
     }
 
     private void requireManual(Transaction transaction) {
+        if (transaction.getPlanItem() != null && !transaction.getPlanItem().isPlanActive()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Reopen the expense plan before changing this transaction.");
+        }
         if (transaction.getLoanId() != null) {
             throw new in.srinithamizh.oxyvault.exception.TransactionReferenceConflictException(
                     "Loan transactions are managed in Credits / Debits.");

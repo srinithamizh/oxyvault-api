@@ -18,6 +18,13 @@ import java.util.UUID;
 public class LoanController {
     private final LoanService service;
 
+    @DeleteMapping("/{id}")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal UserPrincipal user, @PathVariable UUID id,
+                       @Valid @RequestBody LoanService.DeleteConfirmation confirmation) {
+        service.delete(user.getId(), id, false, confirmation);
+    }
+
     @GetMapping
     public List<Loan> list(@AuthenticationPrincipal UserPrincipal user) {
         return service.list(user.getId(), false);

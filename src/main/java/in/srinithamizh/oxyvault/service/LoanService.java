@@ -36,10 +36,23 @@ public class LoanService {
 
     @Transactional(readOnly = true)
     public List<Loan> list(UUID userId, boolean investments) {
-        var result = investments ? loans.findByUserIdAndKindIsNotNullOrderByStartDateDesc(userId)
-                : loans.findByUserIdAndKindIsNullOrderByStartDateDesc(userId);
+        var result = investments ? loans.findByUserIdAndDeletedAtIsNullAndKindIsNotNullOrderByStartDateDesc(userId)
+                : loans.findByUserIdAndDeletedAtIsNullAndKindIsNullOrderByStartDateDesc(userId);
         result.forEach(Loan::loadHistory);
         return result;
+    }
+
+    public record DeleteConfirmation(@jakarta.validation.constraints.AssertTrue boolean confirmed,
+            @jakarta.validation.constraints.NotNull java.util.Set<UUID> confirmedRuns) {}
+
+    public void delete(UUID owner, UUID id, boolean investment, DeleteConfirmation confirmation) {
+        changes.mark(owner);
+        var loan = loans.findByIdAndUserId(id, owner).filter(l -> (l.getKind() != null) == investment)
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Plan not found."));
+        schedules.stopConfirmed(loan, confirmation.confirmedRuns());
+        // Preserve the ledger references and request IDs so retries cannot recreate the opening posting.
+        loan.setDeletedAt(java.time.Instant.now());
+        audit.record(owner, Area.FINANCE, investment ? "Deleted investment" : "Deleted loan", id, loan.getName());
     }
 
     public Loan create(UUID userId, LoanRequest request) {
@@ -49,6 +62,7 @@ public class LoanService {
         var movement = request.movement();
         var existing = loans.findByUserIdAndRequestId(userId, movement.requestId());
         if (existing.isPresent()) {
+            if (existing.get().getDeletedAt() != null) throw new ResponseStatusException(CONFLICT, "Plan already deleted.");
             var requestedKind = request.kind() == DebitKind.DEBIT ? null : request.kind();
             if (existing.get().getKind() != requestedKind) throw new ResponseStatusException(CONFLICT, "Request already used.");
             existing.get().loadHistory();
