@@ -8,12 +8,15 @@ import in.srinithamizh.oxyvault.service.TransactionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import in.srinithamizh.oxyvault.dto.TransactionPage;
+import in.srinithamizh.oxyvault.dto.StatementPage;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.DateTimeException;
 import java.util.UUID;
 
 @RestController
@@ -33,6 +36,7 @@ public class TransactionController {
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "UTC") String timeZone,
             @RequestParam(defaultValue = "25") int size
     ) {
         if (page < 0) {
@@ -44,9 +48,29 @@ public class TransactionController {
         if (from != null && to != null && from.isAfter(to)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before or equal to 'to'");
         }
+        ZoneId zone;
+        try {
+            zone = ZoneId.of(timeZone);
+        } catch (DateTimeException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone");
+        }
         return transactionService.getTransactions(
-                principal.getId(), sourceId, paymentId, categoryId, type, from, to, page, size
+                principal.getId(), sourceId, paymentId, categoryId, type, from, to, page, size, zone
         );
+    }
+
+    @GetMapping("/statement")
+    public StatementPage statement(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) UUID sourceId,
+            @RequestParam(required = false) UUID paymentId,
+            @RequestParam(required = false) UUID categoryId,
+            @RequestParam(required = false) CategoryType type,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to,
+            @RequestParam(defaultValue = "0") int page
+    ) {
+        return transactionService.statement(principal.getId(), sourceId, paymentId, categoryId, type, from, to, page);
     }
 
     @PostMapping

@@ -134,3 +134,64 @@ remove all queries except the current profile, which is replaced synchronously,
 and clear the mutation cache. Login and registration bypass the mutation cache.
 This reduces retention. It cannot erase copies held by mounted views, guarantee
 memory zeroing, or undo a write already processed by the server.
+
+## Income and expense imports
+
+Apply [the import receipt migration](db/migrations/20261222_transaction_imports.sql)
+before enabling imports in a managed schema. Deploy the API and UI together.
+Allow authenticated POST requests to `/transactions/import` with application/json.
+Set a matching 256 KiB request body limit at the reverse proxy. The API also
+bounds streamed bodies and allows ten attempts per minute per client IP per
+instance. Configure trusted proxy forwarding before relying on client IPs.
+
+In Reports, choose Import and download the CSV template. Replace its example
+rows. The template uses saved categories when available. If a category is
+missing, blank or ambiguous, choose a saved category in the import dialog.
+Each selection applies to that name and transaction type in this file only.
+If no categories exist for that type, add one in Settings → Transaction
+Categories before retrying. Files must be UTF-8 comma-separated CSV or a plain single-sheet XLSX
+with headers in A1:G1. Use one to 100 rows per file and at most 512 KiB.
+The supported workbook layout uses sheet1.xml. Use values only, without
+formulas, macros, external links or hidden rows.
+
+| Column | Input |
+| --- | --- |
+| Date | YYYY-MM-DD or an Excel date without time. Posted at midnight in the importing device's time zone. |
+| Type | Income or Expense |
+| Description | Plain text, 1–500 characters |
+| Amount | Positive INR, up to two decimals, without grouping or currency symbols |
+| Source | Unique active source name |
+| Category | Existing category name matching the transaction type |
+| Payment | Existing payment method name. Use Cash or leave the cell blank for cash sources. |
+
+The browser parses the spreadsheet locally, limits ZIP entries and expanded
+sizes, rejects unsafe markup and formula prefixes, and renders values as text.
+Only confirmed fields and resolved IDs go to the API. Treat these fields as
+untrusted in future output formats too. The API validates rows, checks ownership,
+locks the account, updates balances in file order and writes audit entries in
+one transaction. Put income before expenses that depend on it. A failure rolls
+back the batch. The account revision updates after a successful commit.
+
+The database keeps an account-scoped fingerprint of each successful normalized
+batch. A retry with the same rows in the same order returns 409, even if the
+user has since deleted the transactions. Edited, reordered and overlapping
+batches can add duplicates, as can repeated rows within one batch. Review
+the preview and check existing reports before retrying an uncertain submission.
+
+## Statement downloads
+
+Reports → Download applies the saved date, type, source, category and payment
+filters. The authenticated GET /transactions/statement endpoint shares the
+report query predicates, including the user ID from authentication. It returns
+up to 500 rows per page in chronological order. The browser checks the finance
+revision across pages and cancels the export if it changes. Keep these responses
+out of shared caches. The browser generates the files locally.
+
+PDFs use the device's local dates and generation time, with a time zone offset.
+The full CSV uses the seven import columns. For more than 100 rows, the ZIP
+option provides numbered CSV files to import in order. The CSV format omits
+times, notes, internal identifiers and loan or investment links. Importing
+creates ordinary transactions and can duplicate existing entries. Ensure the
+destination has matching sources, payment methods, categories and sufficient
+balances. Spreadsheet formula prefixes are neutralized, control characters
+replaced with spaces and angle brackets rendered as full-width characters.

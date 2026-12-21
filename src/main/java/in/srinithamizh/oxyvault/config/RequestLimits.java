@@ -24,7 +24,8 @@ final class RequestLimits extends OncePerRequestFilter {
     RequestLimits(LongSupplier ticker, int login, int register, int availability, int socket) {
         this.ticker = ticker;
         limits = Map.of("/auth/login", login, "/auth/register", register,
-                "/auth/validate-username", availability, "/changes/ws", socket);
+                "/auth/validate-username", availability, "/changes/ws", socket,
+                "/transactions/import", 10);
         if (limits.values().stream().anyMatch(limit -> limit < 1)) {
             throw new IllegalArgumentException("Request limits must be positive");
         }

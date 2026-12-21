@@ -30,6 +30,7 @@ import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import in.srinithamizh.oxyvault.dto.TransactionPage;
+import in.srinithamizh.oxyvault.dto.StatementPage;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -40,6 +41,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import in.srinithamizh.oxyvault.dto.TransactionPage.DailyTotals;
+import org.springframework.data.domain.Page;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -62,24 +67,9 @@ public class TransactionService {
     private final CategoryRepository categoryRepository;
     private final UserRepository userRepository;
 
-    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
-    public TransactionPage getTransactions(
-            UUID userId,
-            UUID sourceId,
-            UUID paymentId,
-            UUID categoryId,
-            CategoryType type,
-            Instant from,
-            Instant to,
-            int page,
-            int size
-    ) {
-        PageRequest pageable = PageRequest.of(
-                page,
-                size,
-                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
-        );
-        Specification<Transaction> specification = (root, query, criteriaBuilder) -> {
+    private Specification<Transaction> reportFilter(UUID userId, UUID sourceId, UUID paymentId,
+                                                      UUID categoryId, CategoryType type, Instant from, Instant to) {
+        return (root, query, criteriaBuilder) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(criteriaBuilder.equal(root.get("user").get("id"), userId));
             if (sourceId != null) {
@@ -102,6 +92,54 @@ public class TransactionService {
             }
             return criteriaBuilder.and(predicates.toArray(Predicate[]::new));
         };
+    }
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public StatementPage statement(UUID userId, UUID sourceId, UUID paymentId, UUID categoryId,
+                                   CategoryType type, Instant from, Instant to, int page) {
+        final int size = 500;
+        if (page < 0 || page > Integer.MAX_VALUE / size || (from != null && to != null && from.isAfter(to))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid statement range.");
+        }
+        var revision = entityManager.createQuery("select u.financeRevision from User u where u.id = :owner", Long.class)
+                .setParameter("owner", userId).getSingleResult();
+        var cb = entityManager.getCriteriaBuilder();
+        var query = cb.createTupleQuery();
+        var tx = query.from(Transaction.class);
+        var kind = tx.get("category").<CategoryType>get("type");
+        var date = tx.<Instant>get("createdAt");
+        var filter = reportFilter(userId, sourceId, paymentId, categoryId, type, from, to);
+        query.select(cb.tuple(date, kind, tx.get("description"), tx.get("amount"),
+                        tx.get("source").get("name"), tx.get("category").get("name"), tx.get("payment").get("name")))
+                .where(filter.toPredicate(tx, query, cb))
+                .orderBy(cb.asc(date), cb.desc(kind), cb.asc(tx.get("id")));
+        var results = entityManager.createQuery(query).setFirstResult(page * size).setMaxResults(size + 1).getResultList();
+        var rows = results.stream().limit(size).map(row -> new StatementPage.Row(
+                row.get(0, Instant.class), row.get(1, CategoryType.class), row.get(2, String.class),
+                row.get(3, BigDecimal.class).setScale(2).toPlainString(), row.get(4, String.class),
+                row.get(5, String.class), row.get(6, String.class))).toList();
+        return new StatementPage(revision.toString(), results.size() > size, rows);
+    }
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public TransactionPage getTransactions(
+            UUID userId,
+            UUID sourceId,
+            UUID paymentId,
+            UUID categoryId,
+            CategoryType type,
+            Instant from,
+            Instant to,
+            int page,
+            int size,
+            ZoneId zone
+    ) {
+        PageRequest pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))
+        );
+        var specification = reportFilter(userId, sourceId, paymentId, categoryId, type, from, to);
 
         log.debug("Listing transactions page={} size={} sourceFilter={} paymentFilter={} categoryFilter={} type={} fromFilter={} toFilter={}",
                 page, size, sourceId != null, paymentId != null, categoryId != null, type, from != null, to != null);
@@ -137,7 +175,47 @@ public class TransactionService {
         }
         var metadata = new TransactionPage.Metadata(result.getSize(), result.getNumber(),
                 result.getTotalElements(), result.getTotalPages());
-        return new TransactionPage(result.getContent(), metadata, income, expense, first, last);
+        return new TransactionPage(result.getContent(), metadata, income, expense, first, last,
+                dailyTotals(entries, specification, zone));
+    }
+
+    private Map<String, DailyTotals> dailyTotals(Page<Transaction> entries,
+                                                  Specification<Transaction> filters, ZoneId zone) {
+        Map<String, DailyTotals> totals = new HashMap<>();
+        for (Transaction entry : entries) {
+            String day = entry.getCreatedAt().atZone(zone).toLocalDate().toString();
+            DailyTotals current = totals.getOrDefault(day, new DailyTotals(BigDecimal.ZERO, BigDecimal.ZERO));
+            totals.put(day, switch (entry.getCategory().getType()) {
+                case INCOME -> new DailyTotals(current.income().add(entry.getAmount()), current.expense());
+                case EXPENSE -> new DailyTotals(current.income(), current.expense().add(entry.getAmount()));
+            });
+        }
+        if (entries.isEmpty()) return totals;
+
+        // Only the newest and oldest dates can be split by a page boundary.
+        var dates = new java.util.HashSet<LocalDate>();
+        if (entries.hasPrevious()) dates.add(entries.getContent().getFirst().getCreatedAt().atZone(zone).toLocalDate());
+        if (entries.hasNext()) dates.add(entries.getContent().getLast().getCreatedAt().atZone(zone).toLocalDate());
+        for (LocalDate day : dates) {
+            var cb = entityManager.getCriteriaBuilder();
+            var query = cb.createTupleQuery();
+            var tx = query.from(Transaction.class);
+            var kind = tx.get("category").<CategoryType>get("type");
+            var date = tx.<Instant>get("createdAt");
+            query.select(cb.tuple(kind, cb.sum(tx.<BigDecimal>get("amount"))))
+                    .where(filters.toPredicate(tx, query, cb),
+                            cb.greaterThanOrEqualTo(date, day.atStartOfDay(zone).toInstant()),
+                            cb.lessThan(date, day.plusDays(1).atStartOfDay(zone).toInstant()))
+                    .groupBy(kind);
+            BigDecimal income = BigDecimal.ZERO;
+            BigDecimal expense = BigDecimal.ZERO;
+            for (var row : entityManager.createQuery(query).getResultList()) {
+                if (row.get(kind) == CategoryType.INCOME) income = row.get(1, BigDecimal.class);
+                else expense = row.get(1, BigDecimal.class);
+            }
+            totals.put(day.toString(), new DailyTotals(income, expense));
+        }
+        return totals;
     }
 
     @Transactional
@@ -149,6 +227,11 @@ public class TransactionService {
     public TransactionResponse createTransaction(UUID userId, TransactionRequest request, Instant scheduledAt,
                                                  CategoryType expectedType) {
         changes.mark(userId);
+        return createForLockedOwner(userId, request, scheduledAt, expectedType);
+    }
+
+    TransactionResponse createForLockedOwner(UUID userId, TransactionRequest request, Instant scheduledAt,
+                                              CategoryType expectedType) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Source source = lockOwnedSources(userId, List.of(request.sourceId())).get(request.sourceId());
@@ -183,6 +266,12 @@ public class TransactionService {
         Transaction transaction = transactionRepository.findByIdAndUserIdForUpdate(transactionId, userId)
                 .orElseThrow(() -> new TransactionNotFoundException("Transaction not found"));
         requireManual(transaction);
+        if (transaction.getPlanItem() != null &&
+                (transaction.getAmount().compareTo(request.amount()) != 0 ||
+                        findOwnedCategory(request.categoryId(), userId).getType() != transaction.getCategory().getType())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Delete this payment to reopen the amount in Expense Plans before changing its amount or type.");
+        }
         String before = auditSummary(transaction);
         Source oldSource = transaction.getSource();
         Category oldCategory = transaction.getCategory();
@@ -220,6 +309,15 @@ public class TransactionService {
         Transaction transaction = transactionRepository.findByIdAndUserIdForUpdate(transactionId, userId)
                 .orElseThrow(() -> new TransactionNotFoundException("Transaction not found"));
         requireManual(transaction);
+        if (transaction.getPlanItem() != null && transaction.getCategory().getType() == CategoryType.EXPENSE) {
+            var net = entityManager.createQuery("""
+                    select sum(case when t.category.type = :expense then t.amount else -t.amount end)
+                    from Transaction t where t.planItem = :item
+                    """, BigDecimal.class).setParameter("expense", CategoryType.EXPENSE)
+                    .setParameter("item", transaction.getPlanItem()).getSingleResult();
+            if (net.compareTo(transaction.getAmount()) < 0)
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Remove the related refund before deleting this payment.");
+        }
         Source source = lockOwnedSources(userId, List.of(transaction.getSource().getId()))
                 .get(transaction.getSource().getId());
         BigDecimal balanceEffect = transactionBalanceEffect(transaction.getAmount(), transaction.getCategory().getType());
@@ -303,6 +401,9 @@ public class TransactionService {
 
     private void applyBalanceChange(Source source, BigDecimal change) {
         BigDecimal updatedBalance = source.getBalance().add(change);
+        if (updatedBalance.compareTo(new BigDecimal("100000000000000000")) >= 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Source balance exceeds the supported range.");
+        }
         if (updatedBalance.signum() < 0) {
             throw new InsufficientSourceBalanceException(
                     "Insufficient balance in the selected source to record this transaction."

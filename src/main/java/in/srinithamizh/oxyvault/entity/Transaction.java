@@ -11,7 +11,8 @@ import java.util.UUID;
 @Entity
 @Table(
         name = "transactions",
-        indexes = @Index(name = "idx_transactions_user_created_at", columnList = "user_id, created_at")
+        indexes = {@Index(name = "idx_transactions_user_created_at", columnList = "user_id, created_at"),
+                @Index(name = "idx_transactions_plan_item", columnList = "plan_item_id")}
 )
 @Getter
 @Setter
@@ -58,6 +59,10 @@ public class Transaction {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_item_id")
+    private PlanItem planItem;
 
     private UUID loanId;
 
