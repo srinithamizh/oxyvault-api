@@ -12,10 +12,10 @@ interface ScheduleRepository extends JpaRepository<Schedule, UUID> {
     List<Schedule> findByOwnerIdAndActiveTrueOrderByNextRun(UUID ownerId);
 
     @Query("""
-            select s from Schedule s where s.ownerId=:owner and s.active=true and s.dueDate<=:through
-            and s.plan.action in :actions
+            select s from Schedule s where s.ownerId=:owner and s.active=true
+            and s.plan.action in :actions order by s.dueDate
             """)
-    List<Schedule> dueForSpending(UUID owner, java.time.LocalDate through, Set<Schedule.Action> actions);
+    List<Schedule> dueForSpending(UUID owner, Set<Schedule.Action> actions);
     List<Schedule> findByOwnerIdAndFailureIsNotNullOrderByNextRun(UUID ownerId);
     boolean existsByOwnerIdAndActiveTrueAndPlanSourceId(UUID owner, UUID source);
     boolean existsByOwnerIdAndActiveTrueAndPlanCategoryId(UUID owner, UUID category);

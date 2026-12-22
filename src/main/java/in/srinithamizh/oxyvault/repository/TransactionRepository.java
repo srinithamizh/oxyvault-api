@@ -21,6 +21,23 @@ import java.util.UUID;
 public interface TransactionRepository
         extends JpaRepository<Transaction, UUID>, JpaSpecificationExecutor<Transaction> {
 
+    interface PeriodTotals {
+        java.math.BigDecimal getIncome();
+        java.math.BigDecimal getExpense();
+    }
+
+    // Use the dashboard cash-flow convention without loading last month's individual entries.
+    @Query("""
+            select coalesce(sum(case when c.type = INCOME then
+                        case when t.loanId is null or (l.kind is not null and l.kind <> DEBIT)
+                             then t.amount else t.loanInterest end else 0 end), 0) as income,
+                   coalesce(sum(case when c.type = EXPENSE then
+                        case when t.loanId is null then t.amount else t.loanInterest end else 0 end), 0) as expense
+            from Transaction t join t.category c left join Loan l on l.id=t.loanId and l.userId=t.user.id
+            where t.user.id=:userId and t.createdAt>=:start and t.createdAt<:end
+            """)
+    PeriodTotals previousTotals(UUID userId, Instant start, Instant end);
+
     @Override
     @EntityGraph(attributePaths = "category")
     Page<Transaction> findAll(Specification<Transaction> specification, Pageable pageable);

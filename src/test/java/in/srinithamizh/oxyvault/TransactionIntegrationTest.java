@@ -535,6 +535,10 @@ class TransactionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.days[-1].income").value(300))
                 .andExpect(jsonPath("$.days[-1].expense").value(51.25))
+                .andExpect(jsonPath("$.summary.income").value(300))
+                .andExpect(jsonPath("$.summary.expense").value(51.25))
+                .andExpect(jsonPath("$.summary.saved").value(248.75))
+                .andExpect(jsonPath("$.summary.savingsRate").value(82.9))
                 .andExpect(jsonPath("$.categories.length()").value(1))
                 .andExpect(jsonPath("$.categories[0].amount").value(51.25))
                 .andExpect(jsonPath("$.recent.length()").value(5))
@@ -821,6 +825,10 @@ class TransactionIntegrationTest {
                 """.formatted(id));
         mockMvc.perform(get("/availability").header("Authorization",auth))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.netWorth.investments").value(100))
+                .andExpect(jsonPath("$.netWorth.total").value(1000))
+                .andExpect(jsonPath("$.forecast.upcoming[0].kind").value("INVESTMENT"))
+                .andExpect(jsonPath("$.forecast.upcoming[0].amount").value(100))
                 .andExpect(jsonPath("$.scheduled").value(100))
                 .andExpect(jsonPath("$.unpriced").value(0))
                 .andExpect(jsonPath("$.available").value(800));
@@ -1479,7 +1487,12 @@ class TransactionIntegrationTest {
         for (int v=0;v<=1;v++) mockMvc.perform(post(path+"/movements?version="+v).header("Authorization",auth)
                 .contentType(APPLICATION_JSON).content(add)).andExpect(status().isConflict());
         mockMvc.perform(get("/availability").header("Authorization",auth))
+                .andExpect(jsonPath("$.netWorth.total").value(1000))
                 .andExpect(jsonPath("$.available").value(399.5)).andExpect(jsonPath("$.savings").value(600.5));
+        mockMvc.perform(get("/dashboard").header("Authorization",auth))
+                .andExpect(jsonPath("$.summary.goal.name").value("Travel"))
+                .andExpect(jsonPath("$.summary.goal.percent").value(40))
+                .andExpect(jsonPath("$.summary.savingsRate").doesNotExist());
         assertSourceBalance(token,1000);
         mockMvc.perform(get("/transactions").header("Authorization",auth)).andExpect(jsonPath("$.page.totalElements").value(0));
         mockMvc.perform(post(path+"/archive?version=1").header("Authorization",auth)).andExpect(status().isConflict());
@@ -1577,5 +1590,42 @@ class TransactionIntegrationTest {
         mockMvc.perform(get("/budgets?month=2025-10").header("Authorization",auth)).andExpect(jsonPath("$").isEmpty());
         mockMvc.perform(get("/budgets?month=2025-11").header("Authorization",auth))
                 .andExpect(jsonPath("$[0].carried").value(0));
+    }
+
+    @Test
+    void dashboardComparesPriorPeriodAndSubtractsCardDebtWithoutCountingTransfers() throws Exception {
+        var token = registerAndLogin(uniqueName());
+        var auth = "Bearer "+token;
+        var source = createSource(token);
+        var today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        var previous = today.minusMonths(1);
+        var category = createCategory(token);
+        mockMvc.perform(post("/transactions").header("Authorization",auth).contentType(APPLICATION_JSON)
+                .content("""
+                        {"description":"Train","currency":"INR","sourceId":"%s","categoryId":"%s",
+                         "createdAt":"%sT12:00:00Z","amount":100}
+                        """.formatted(source,category,previous))).andExpect(status().isCreated());
+        String card = JsonPath.read(mockMvc.perform(post("/sources").header("Authorization",auth)
+                .contentType(APPLICATION_JSON).content("""
+                        {"name":"Visa","type":"card","lastFour":"1234","balance":125,"creditLimit":5000}
+                        """)).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(),"$.id");
+        mockMvc.perform(post("/transfers").header("Authorization",auth).contentType(APPLICATION_JSON)
+                .content("""
+                        {"originId":"%s","destinationId":"%s","requestId":"%s","amount":25}
+                        """.formatted(source,card,UUID.randomUUID()))).andExpect(status().isOk());
+        mockMvc.perform(get("/dashboard").header("Authorization",auth))
+                .andExpect(jsonPath("$.summary.previousExpense").value(100))
+                .andExpect(jsonPath("$.summary.previousThrough").value(previous.toString()))
+                .andExpect(jsonPath("$.summary.expense").value(0))
+                .andExpect(jsonPath("$.summary.income").value(0));
+        int days = today.lengthOfMonth()-today.getDayOfMonth()+1;
+        mockMvc.perform(get("/availability").header("Authorization",auth))
+                .andExpect(jsonPath("$.netWorth.total").value(775))
+                .andExpect(jsonPath("$.netWorth.cards").value(100))
+                .andExpect(jsonPath("$.daysLeft").value(days))
+                .andExpect(jsonPath("$.dailyLimit").value((87500/days)/100.0));
+        var other = "Bearer "+registerAndLogin(uniqueName());
+        mockMvc.perform(get("/availability").header("Authorization",other))
+                .andExpect(jsonPath("$.netWorth.total").value(0)).andExpect(jsonPath("$.forecast.upcoming").isEmpty());
     }
 }

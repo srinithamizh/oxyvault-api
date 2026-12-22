@@ -9,9 +9,11 @@ import in.srinithamizh.oxyvault.repository.TransactionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Comparator;
@@ -23,11 +25,15 @@ import java.util.UUID;
 @Slf4j
 public class DashboardService {
     private final TransactionRepository transactions;
+    private final JdbcTemplate jdbc;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Dashboard currentMonth(UUID userId, ZoneId zone) {
         LocalDate today = LocalDate.now(zone);
         LocalDate start = today.withDayOfMonth(1);
+        LocalDate previousThrough = today.minusMonths(1);
+        var previous = transactions.previousTotals(userId, start.minusMonths(1).atStartOfDay(zone).toInstant(),
+                previousThrough.plusDays(1).atStartOfDay(zone).toInstant());
         var entries = transactions.dashboardEntries(userId, start.atStartOfDay(zone).toInstant(),
                 today.plusDays(1).atStartOfDay(zone).toInstant());
         var income = new HashMap<LocalDate, BigDecimal>();
@@ -51,8 +57,27 @@ public class DashboardService {
         var days = start.datesUntil(today.plusDays(1)).map(date -> new Day(date,
                 income.getOrDefault(date, BigDecimal.ZERO), expense.getOrDefault(date, BigDecimal.ZERO))).toList();
         log.debug("Dashboard days={} transactions={} expenseCategories={}", days.size(), entries.size(), categories.size());
+        var received = income.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        var spent = expense.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        var saved = received.subtract(spent);
+        var rate = received.signum() == 0 ? null : saved.movePointRight(2).divide(received, 1, RoundingMode.HALF_UP);
+        var goal = jdbc.query("""
+                select name, saved, target from savings_goals
+                where owner_id=? and not archived and saved>0
+                order by saved/target desc, deadline nulls last, id limit 1
+                """, (rs, i) -> new Dashboard.Milestone(rs.getString(1),
+                        rs.getBigDecimal(2).movePointRight(2).divide(rs.getBigDecimal(3),0,RoundingMode.DOWN).intValueExact()),
+                userId).stream().findFirst().orElse(null);
+        var maturity = jdbc.query("""
+                select name, maturity_date from loans
+                where user_id=? and deleted_at is null and outstanding>0 and kind in ('FD','RD')
+                and maturity_date between ? and ? order by maturity_date, id limit 1
+                """, (rs, i) -> new Dashboard.Maturity(rs.getString(1),rs.getObject(2,LocalDate.class)),
+                userId,today,today.plusDays(30)).stream().findFirst().orElse(null);
+        var summary = new Dashboard.Summary(received, spent, saved, rate, previousThrough,
+                previous.getIncome(), previous.getExpense(), goal, maturity);
         return new Dashboard(days, categories.values().stream()
                 .sorted(Comparator.comparing(CategoryTotal::amount).reversed().thenComparing(CategoryTotal::name))
-                .toList(), entries.stream().limit(5).toList());
+                .toList(), entries.stream().limit(5).toList(), summary);
     }
 }
