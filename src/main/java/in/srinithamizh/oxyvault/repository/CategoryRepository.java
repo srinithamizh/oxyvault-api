@@ -14,7 +14,7 @@ import java.util.UUID;
 
 public interface CategoryRepository extends JpaRepository<Category, UUID> {
 
-    Optional<Category> findFirstByUserIdAndTypeAndName(UUID userId, CategoryType type, String name);
+    Optional<Category> findFirstByUserIdAndTypeAndNameIgnoreCase(UUID userId, CategoryType type, String name);
 
     List<Category> findAllByUserIdOrderByNameAsc(UUID userId);
 

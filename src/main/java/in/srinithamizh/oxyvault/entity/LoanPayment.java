@@ -10,7 +10,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
-@Table(name = "loan_payments")
+@Table(name = "loan_payments", indexes = @Index(name = "idx_loan_payments_loan", columnList = "loan_id"))
 @Getter @Setter
 public class LoanPayment {
     @Id @GeneratedValue(strategy = GenerationType.UUID)

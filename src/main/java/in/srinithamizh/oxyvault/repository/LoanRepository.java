@@ -9,10 +9,30 @@ import org.springframework.data.jpa.repository.Query;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface LoanRepository extends JpaRepository<Loan, UUID> {
+    interface Commitment {
+        UUID getId();
+        in.srinithamizh.oxyvault.enums.LoanDirection getDirection();
+        DebitKind getKind();
+        java.math.BigDecimal getOutstanding();
+        java.math.BigDecimal getFirstContribution();
+        Integer getContributionCount();
+        int getPaymentCount();
+        int getInstallmentCount();
+    }
+
+    @Query("""
+            select l.id as id, l.direction as direction, l.kind as kind, l.outstanding as outstanding,
+                   l.firstContribution as firstContribution, l.contributionCount as contributionCount,
+                   size(l.payments) as paymentCount, size(l.installments) as installmentCount
+            from Loan l where l.userId = :owner and l.deletedAt is null and l.outstanding > 0 and l.id in :ids
+            """)
+    List<Commitment> commitments(UUID owner, Set<UUID> ids);
+
     interface InvestmentKind {
         UUID getId();
         DebitKind getKind();

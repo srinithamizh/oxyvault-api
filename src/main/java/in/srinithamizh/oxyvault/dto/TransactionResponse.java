@@ -19,6 +19,8 @@ public record TransactionResponse(
         Instant updatedAt,
         UUID loanId,
         BigDecimal loanInterest,
-        in.srinithamizh.oxyvault.enums.DebitKind investmentKind
+        in.srinithamizh.oxyvault.enums.DebitKind investmentKind,
+        Transfer transfer
 ) {
+    public record Transfer(UUID id, String direction, String account) {}
 }

@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 public record TransactionRequest(
@@ -32,6 +33,14 @@ public record TransactionRequest(
         Currency currency,
 
         @Size(max = 2000, message = "Additional description must be at most 2000 characters")
-        String additionalInfo
+        String additionalInfo,
+
+        @jakarta.validation.constraints.PastOrPresent(message = "Use a schedule for future transactions")
+        Instant createdAt
 ) {
+    // Plan, import and schedule callers supply their posting date separately.
+    public TransactionRequest(String description, BigDecimal amount, UUID sourceId, UUID paymentId,
+                              UUID categoryId, Currency currency, String additionalInfo) {
+        this(description, amount, sourceId, paymentId, categoryId, currency, additionalInfo, null);
+    }
 }

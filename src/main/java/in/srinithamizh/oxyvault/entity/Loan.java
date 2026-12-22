@@ -53,11 +53,13 @@ public class Loan {
     @Column(precision = 19, scale = 2)
     private BigDecimal firstContribution;
 
+    @org.hibernate.annotations.BatchSize(size = 32)
     @OneToMany(cascade = CascadeType.ALL)
     @JoinColumn(name = "loan_id", nullable = false)
     @OrderBy("sequenceNumber")
     private List<LoanInstallment> installments = new ArrayList<>();
 
+    @org.hibernate.annotations.BatchSize(size = 32)
     @OneToMany(cascade = CascadeType.ALL)
     @JoinColumn(name = "loan_id", nullable = false)
     @OrderBy("paidOn")

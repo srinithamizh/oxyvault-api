@@ -12,6 +12,7 @@ import in.srinithamizh.oxyvault.exception.UserNotFoundException;
 import in.srinithamizh.oxyvault.repository.SourceRepository;
 import in.srinithamizh.oxyvault.repository.TransactionRepository;
 import in.srinithamizh.oxyvault.repository.UserRepository;
+import in.srinithamizh.oxyvault.schedule.ScheduleReferences;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,6 +30,7 @@ import in.srinithamizh.oxyvault.enums.SourceType;
 public class SourceService {
     private final AuditLog audit;
     private final FinanceChanges changes;
+    private final ScheduleReferences schedules;
 
     private final SourceRepository sourceRepository;
     private final TransactionRepository transactionRepository;
@@ -60,6 +62,7 @@ public class SourceService {
         changes.mark(userId);
         Source source = findOwnedSource(userId, sourceId);
         source.requireActive();
+        if (source.getType() != request.type()) schedules.checkSource(userId, sourceId);
         var oldBalance = source.getBalance();
         String oldName = source.getName();
         applyRequest(source, request);
@@ -77,6 +80,7 @@ public class SourceService {
         changes.mark(userId);
         Source source = findOwnedSource(userId, sourceId);
         source.requireActive();
+        schedules.checkSource(userId, sourceId);
         if (transactionRepository.existsBySourceId(sourceId)) {
             throw new TransactionReferenceConflictException(
                     "You can't delete this source because it is recorded in a transaction. "

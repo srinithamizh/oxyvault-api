@@ -12,6 +12,7 @@ import in.srinithamizh.oxyvault.exception.UserNotFoundException;
 import in.srinithamizh.oxyvault.repository.PaymentMethodRepository;
 import in.srinithamizh.oxyvault.repository.TransactionRepository;
 import in.srinithamizh.oxyvault.repository.UserRepository;
+import in.srinithamizh.oxyvault.schedule.ScheduleReferences;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -26,6 +27,7 @@ import java.util.UUID;
 public class PaymentMethodService {
     private final AuditLog audit;
     private final FinanceChanges changes;
+    private final ScheduleReferences schedules;
 
     private final PaymentMethodRepository paymentMethodRepository;
     private final TransactionRepository transactionRepository;
@@ -62,6 +64,9 @@ public class PaymentMethodService {
     ) {
         changes.mark(userId);
         PaymentMethod paymentMethod = findOwnedPaymentMethod(userId, paymentMethodId);
+        if ("Cash".equalsIgnoreCase(paymentMethod.getName()) && !"Cash".equalsIgnoreCase(request.name().trim())) {
+            schedules.checkPayment(userId, paymentMethodId);
+        }
         paymentMethod.setName(request.name().trim());
         audit.record(userId, Area.SETTINGS, "Updated payment method", paymentMethod.getId(),
                 paymentMethod.getName());
@@ -73,6 +78,7 @@ public class PaymentMethodService {
     public void deletePaymentMethod(UUID userId, UUID paymentMethodId) {
         changes.mark(userId);
         PaymentMethod paymentMethod = findOwnedPaymentMethod(userId, paymentMethodId);
+        schedules.checkPayment(userId, paymentMethodId);
         if (transactionRepository.existsByPaymentId(paymentMethodId)) {
             throw new TransactionReferenceConflictException(
                     "You can't delete this payment method because it is recorded in a transaction. "

@@ -60,9 +60,9 @@ class CategoryIntegrationTest {
         String created = mockMvc.perform(post("/categories")
                         .header("Authorization", "Bearer " + token)
                         .contentType(APPLICATION_JSON)
-                        .content("{\"name\":\" Salary \",\"type\":\"INCOME\"}"))
+                        .content("{\"name\":\" monthly UPI income \",\"type\":\"INCOME\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.name").value("Salary"))
+                .andExpect(jsonPath("$.name").value("Monthly UPI Income"))
                 .andExpect(jsonPath("$.type").value("INCOME"))
                 .andExpect(jsonPath("$.userId").isNotEmpty())
                 .andReturn().getResponse().getContentAsString();
@@ -71,7 +71,7 @@ class CategoryIntegrationTest {
         mockMvc.perform(get("/categories").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(categoryId))
-                .andExpect(jsonPath("$[0].name").value("Salary"));
+                .andExpect(jsonPath("$[0].name").value("Monthly UPI Income"));
 
         mockMvc.perform(get("/categories")
                         .header("Authorization", "Bearer " + token)

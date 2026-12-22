@@ -13,6 +13,7 @@ import in.srinithamizh.oxyvault.exception.UserNotFoundException;
 import in.srinithamizh.oxyvault.repository.CategoryRepository;
 import in.srinithamizh.oxyvault.repository.TransactionRepository;
 import in.srinithamizh.oxyvault.repository.UserRepository;
+import in.srinithamizh.oxyvault.schedule.ScheduleReferences;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,7 @@ import java.util.UUID;
 public class CategoryService {
     private final AuditLog audit;
     private final FinanceChanges changes;
+    private final ScheduleReferences schedules;
 
     private final CategoryRepository categoryRepository;
     private final TransactionRepository transactionRepository;
@@ -49,7 +51,7 @@ public class CategoryService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
         Category category = Category.builder()
-                .name(request.name().trim())
+                .name(capitalizeWords(request.name()))
                 .user(user)
                 .type(request.type())
                 .build();
@@ -64,12 +66,13 @@ public class CategoryService {
     public CategoryResponse updateCategory(UUID userId, UUID categoryId, CategoryRequest request) {
         changes.mark(userId);
         Category category = findOwnedCategory(userId, categoryId);
+        if (category.getType() != request.type()) schedules.checkCategory(userId, categoryId);
         if (category.getType() != request.type() && transactionRepository.existsByCategoryId(categoryId)) {
             throw new TransactionReferenceConflictException(
                     "You can't change this category's type because it is recorded in a transaction."
             );
         }
-        category.setName(request.name().trim());
+        category.setName(capitalizeWords(request.name()));
         category.setType(request.type());
         audit.record(userId, Area.SETTINGS, "Updated category", category.getId(),
                 category.getName());
@@ -81,6 +84,7 @@ public class CategoryService {
     public void deleteCategory(UUID userId, UUID categoryId) {
         changes.mark(userId);
         Category category = findOwnedCategory(userId, categoryId);
+        schedules.checkCategory(userId, categoryId);
         if (transactionRepository.existsByCategoryId(categoryId)) {
             throw new TransactionReferenceConflictException(
                     "You can't delete this category because it is recorded in a transaction. "
@@ -91,6 +95,19 @@ public class CategoryService {
         audit.record(userId, Area.SETTINGS, "Deleted category", category.getId(),
                 category.getName());
         log.info("Deleted category id={} for user id={}", categoryId, userId);
+    }
+
+    // Preserve acronyms and internal capitals such as UPI and HDFC.
+    static String capitalizeWords(String name) {
+        var result = new StringBuilder();
+        boolean start = true;
+        for (int i = 0; i < name.length();) {
+            int c = name.codePointAt(i);
+            result.appendCodePoint(start ? Character.toTitleCase(c) : c);
+            start = Character.isWhitespace(c) || Character.isSpaceChar(c) || c == '-' || c == '/';
+            i += Character.charCount(c);
+        }
+        return result.toString().trim();
     }
 
     private Category findOwnedCategory(UUID userId, UUID categoryId) {
