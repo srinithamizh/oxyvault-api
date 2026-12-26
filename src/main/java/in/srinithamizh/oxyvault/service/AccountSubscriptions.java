@@ -110,8 +110,8 @@ public class AccountSubscriptions {
         streams.values().forEach(set -> set.forEach(stream -> stream.send(null)));
     }
 
-    // Reconcile after listener reconnects and occasionally guard against missed notifications.
-    @Scheduled(fixedDelay = 60000)
+    // One batched read per active instance also covers dropped LISTEN notifications.
+    @Scheduled(fixedDelay = 10000)
     public void checkChanges() {
         var owners = new HashSet<>(streams.keySet());
         pending.forEach(sub -> owners.add(sub.owner));

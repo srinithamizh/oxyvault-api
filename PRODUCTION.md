@@ -174,13 +174,28 @@ npm run verify:csp -- https://app.example.com/dashboard https://api.example.com
 The check compares both policies with the expected directives. Update the
 verifier when intentionally changing resource origins or HTML formatting.
 
-React Query holds financial records in memory while views use them. Inactive
-queries and unused settled mutations are scheduled for collection immediately.
+React Query keeps selected inactive financial views in memory for up to two
+minutes. Sources, payment methods and categories become stale after 30 seconds
+and refresh when re-enabled. Unused settled mutations are collected immediately.
 The public username check retains its result for 30 seconds. Session changes
 remove all queries except the current profile, which is replaced synchronously,
 and clear the mutation cache. Login and registration bypass the mutation cache.
 This reduces retention. It cannot erase copies held by mounted views, guarantee
 memory zeroing, or undo a write already processed by the server.
+
+## Cross-device verification
+
+Sign in to the same account on two devices. Leave Settings open on one and
+edit a category, payment method or source on the other. The first device should
+receive a revision on `/changes/ws` or the `/changes?since=...` fallback and
+refresh the affected view. Repeat with the first tab in the background. On
+return, a connected tab checks `/changes` without a cursor for the latest
+revision. A visible tab also checks every 30 seconds if the socket has been
+quiet for at least 30 seconds. This is shared across all pages. Unchanged
+revisions do not trigger data refreshes. Keep these endpoints out of proxy
+caches. Each active API instance
+also checks subscribed accounts in a batch every ten seconds to recover missed
+PostgreSQL notifications.
 
 ## Income and expense imports
 

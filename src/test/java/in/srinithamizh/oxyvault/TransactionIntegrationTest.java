@@ -61,6 +61,22 @@ class TransactionIntegrationTest {
     }
 
     @Test
+    void returningDeviceGetsLatestRevisionWithoutWaitingForAnotherWrite() throws Exception {
+        String username = uniqueName();
+        String laptop = registerAndLogin(username);
+        var before = mockMvc.perform(get("/changes").header("Authorization", "Bearer " + laptop))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(before)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value("0.1"));
+        String mobile = loginDevice(username);
+        createSource(mobile);
+        var after = mockMvc.perform(get("/changes").header("Authorization", "Bearer " + laptop))
+                .andExpect(request().asyncStarted()).andReturn();
+        mockMvc.perform(asyncDispatch(after)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value("1.2"));
+    }
+
+    @Test
     void appearanceChangesMergeAndNotifyOnlyTheOwner() throws Exception {
         String token = "Bearer " + registerAndLogin(uniqueName());
         String other = "Bearer " + registerAndLogin(uniqueName());
@@ -157,14 +173,17 @@ class TransactionIntegrationTest {
                                 """.formatted(username, username, PASSWORD)))
                 .andExpect(status().isCreated());
 
-        String loginResponse = mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
+        return loginDevice(username);
+    }
+
+    private String loginDevice(String username) throws Exception {
+        return mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
                         .contentType(APPLICATION_JSON)
                         .content("""
                                 {"identifier":"%s","password":"%s"}
                                 """.formatted(username, PASSWORD)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getCookie("oxyvault-session").getValue();
-        return loginResponse;
     }
 
     @Test
