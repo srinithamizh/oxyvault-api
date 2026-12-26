@@ -42,6 +42,14 @@ Changing a hosted database's firewall is separate from updating Compose.
 Set `CORS_ALLOWED_ORIGINS` to the exact HTTPS UI origins, comma separated, with
 no paths or trailing slashes. Configure one of these TLS options.
 
+- **Google Cloud Run** — use `SPRING_PROFILES_ACTIVE=prod,cloudrun` with
+  `SERVER_FORWARD_HEADERS_STRATEGY=none`. Cloud Run supplies `K_SERVICE` and
+  terminates TLS. Tomcat treats every connection to the container as HTTPS
+  on port 443. Use this only with the HTTPS service URL or an external
+  load balancer that enforces HTTPS. Keep the container listener HTTP.
+  Verify `curl -i https://YOUR-SERVICE.run.app/health` returns 200 and
+  a Strict-Transport-Security header. IP limits use the direct peer address,
+  so users behind the same proxy may share a quota.
 - **Direct TLS** — set `SERVER_SSL_ENABLED=true`, `SERVER_SSL_CERTIFICATE=file:/run/tls/fullchain.pem`
   and `SERVER_SSL_CERTIFICATE_PRIVATE_KEY=file:/run/tls/privkey.pem`. Mount the certificate
   and private key read-only. Leave forwarding disabled.
