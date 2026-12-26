@@ -43,8 +43,10 @@ public class TransactionFavoriteController {
     @GetMapping
     @Transactional(readOnly = true)
     public List<TransactionFavorite> list(@AuthenticationPrincipal UserPrincipal user) {
-        return em.createQuery("from TransactionFavorite f where f.ownerId = :owner order by lower(f.description), f.id",
-                TransactionFavorite.class).setParameter("owner", user.getId()).getResultList();
+        return em.createQuery("from TransactionFavorite f where f.ownerId = :owner order by f.id",
+                TransactionFavorite.class).setParameter("owner", user.getId()).getResultList().stream()
+                .sorted(java.util.Comparator.comparing(f -> f.description, String.CASE_INSENSITIVE_ORDER))
+                .toList();
     }
 
     @PostMapping

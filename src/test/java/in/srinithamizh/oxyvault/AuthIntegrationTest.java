@@ -38,6 +38,24 @@ class AuthIntegrationTest {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Test
+    void storesEncryptedIdentityAndReturnsDecryptedProfile() throws Exception {
+        String username = uniqueName();
+        register("Alice", "Example", username, PASSWORD).andExpect(status().isCreated());
+        var row = jdbc.queryForMap("select * from users where username = ?", username);
+        for (String column : java.util.List.of("first_name", "last_name", "email")) {
+            org.junit.jupiter.api.Assertions.assertTrue(row.get(column).toString().startsWith("ov1:"));
+        }
+        var profile = userRepository.findAllUserProfiles(org.springframework.data.domain.Pageable.unpaged())
+                .stream().filter(u -> username.equals(u.username())).findFirst().orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals("Alice Example", profile.name());
+        org.junit.jupiter.api.Assertions.assertEquals(username + "@example.com", profile.email());
+        attemptLogin(username + "@EXAMPLE.COM", PASSWORD).andExpect(status().isOk());
+    }
+
     private static String uniqueName() {
         return "user" + UUID.randomUUID().toString().substring(0, 8);
     }

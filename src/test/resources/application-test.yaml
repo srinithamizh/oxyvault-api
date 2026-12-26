@@ -28,3 +28,6 @@ security:
   limits:
     login: 1000
     register: 1000
+
+# Isolated H2 tests only
+DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

@@ -5,6 +5,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import in.srinithamizh.oxyvault.dto.AuthRequest;
 import in.srinithamizh.oxyvault.dto.AuthResponse;
 import in.srinithamizh.oxyvault.dto.RegisterRequest;
+import in.srinithamizh.oxyvault.crypto.FieldCipher;
 import in.srinithamizh.oxyvault.entity.User;
 import in.srinithamizh.oxyvault.enums.Role;
 import in.srinithamizh.oxyvault.exception.UserAlreadyExistsException;
@@ -30,6 +31,7 @@ import java.util.Locale;
 public class AuthService {
     private final AuditLog audit;
 
+    private final FieldCipher cipher;
     private final UserRepository userRepository;
     private final AccountChanges accountChanges;
 
@@ -49,7 +51,7 @@ public class AuthService {
             throw new UserAlreadyExistsException("Username already exists");
         }
 
-        if (userRepository.existsByEmail(email)) {
+        if (userRepository.existsByEmailLookup(cipher.emailLookup(email))) {
             throw new UserAlreadyExistsException("Email already registered");
         }
 
@@ -58,6 +60,7 @@ public class AuthService {
                 .lastName(request.lastName().trim())
                 .username(username)
                 .email(email)
+                .emailLookup(cipher.emailLookup(email))
                 .password(passwordEncoder.encode(request.password()))
                 .role(Role.USER)
                 .build();
@@ -82,7 +85,7 @@ public class AuthService {
             authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(identifier, request.password()));
         } catch (BadCredentialsException invalid) {
-            var user = identifier.contains("@") ? userRepository.findByEmail(identifier.toLowerCase(Locale.ROOT))
+            var user = identifier.contains("@") ? userRepository.findByEmailLookup(cipher.emailLookup(identifier))
                     : userRepository.findByUsername(identifier);
             user.ifPresent(account -> audit.signIn(account.getId(), false));
             throw invalid;

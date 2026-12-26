@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.audit;
 
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -29,7 +30,9 @@ public class AuditEntry {
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20) private Area area;
     @Column(nullable = false, length = 100) private String action;
     private UUID targetId;
-    @Column(length = 512) private String detail;
+    @Convert(converter = EncryptedText.AuditEntryDetail.class)
+    @Column(name = "detail", columnDefinition = "text")
+    private String detail;
 
     AuditEntry(UUID owner, UUID actorId, String actor, Area area, String action, UUID target, String detail) {
         this.ownerId = owner;

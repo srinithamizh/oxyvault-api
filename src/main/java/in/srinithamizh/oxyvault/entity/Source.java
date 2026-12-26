@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.entity;
 
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import in.srinithamizh.oxyvault.enums.AccountType;
 import in.srinithamizh.oxyvault.enums.SourceType;
 import in.srinithamizh.oxyvault.enums.LoanDirection;
@@ -38,7 +39,8 @@ public class Source {
     @Column(name = "account_type", length = 20)
     private AccountType accountType;
 
-    @Column(name = "last_four", length = 4)
+    @Convert(converter = EncryptedText.SourceLastFour.class)
+    @Column(name = "last_four", columnDefinition = "text")
     private String lastFour;
 
     @Column(nullable = false, precision = 19, scale = 2)
@@ -47,7 +49,8 @@ public class Source {
     @Column(name = "credit_limit", precision = 19, scale = 2)
     private BigDecimal creditLimit;
 
-    @Column(length = 100)
+    @Convert(converter = EncryptedText.SourceProvider.class)
+    @Column(name = "provider", columnDefinition = "text")
     private String provider;
 
     @Column(precision = 19, scale = 2)

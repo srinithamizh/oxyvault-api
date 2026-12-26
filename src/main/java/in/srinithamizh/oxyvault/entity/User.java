@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.entity;
 
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import in.srinithamizh.oxyvault.enums.Role;
 import jakarta.persistence.*;
@@ -21,17 +22,24 @@ public class User {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, length = 50)
+    @Convert(converter = EncryptedText.UserFirstName.class)
+    @Column(name = "first_name", nullable = false, columnDefinition = "text")
     private String firstName;
 
-    @Column(nullable = false, length = 50)
+    @Convert(converter = EncryptedText.UserLastName.class)
+    @Column(name = "last_name", nullable = false, columnDefinition = "text")
     private String lastName;
 
     @Column(nullable = false, unique = true, length = 50)
     private String username;
 
-    @Column(nullable = false, unique = true, length = 254)
+    @Convert(converter = EncryptedText.UserEmail.class)
+    @Column(name = "email", nullable = false, columnDefinition = "text")
     private String email;
+
+    @JsonIgnore
+    @Column(nullable = false, unique = true, length = 44)
+    private String emailLookup;
 
     @JsonIgnore
     @Column(nullable = false)

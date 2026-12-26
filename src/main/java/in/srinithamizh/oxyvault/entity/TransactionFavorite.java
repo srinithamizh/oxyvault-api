@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.entity;
 
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import in.srinithamizh.oxyvault.enums.CategoryType;
 import jakarta.persistence.*;
@@ -15,7 +16,8 @@ public class TransactionFavorite {
     public UUID ownerId;
     @Version
     public long version;
-    @Column(nullable = false, length = 500)
+    @Convert(converter = EncryptedText.TransactionFavoriteDescription.class)
+    @Column(name = "description", nullable = false, columnDefinition = "text")
     public String description;
     @Column(precision = 15, scale = 2)
     public BigDecimal amount;

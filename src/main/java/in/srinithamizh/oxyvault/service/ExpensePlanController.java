@@ -133,13 +133,12 @@ public class ExpensePlanController {
         String name = input.name().strip();
         if (name.equals(plan.name)) return;
         // Keep generated references current without overwriting notes edited in Reports.
+        String oldNote = "Expense plan: " + plan.name;
         em.createQuery("""
-                update Transaction t set t.additionalInfo = :newNote
-                where t.user.id = :owner and t.additionalInfo = :oldNote
-                and t.planItem.id in (select i.id from PlanItem i where i.plan = :plan)
-                """).setParameter("owner", user.getId()).setParameter("plan", plan)
-                .setParameter("oldNote", "Expense plan: " + plan.name)
-                .setParameter("newNote", "Expense plan: " + name).executeUpdate();
+                select t from Transaction t where t.user.id = :owner and t.planItem.plan = :plan
+                """, Transaction.class).setParameter("owner", user.getId()).setParameter("plan", plan)
+                .getResultList().stream().filter(t -> oldNote.equals(t.getAdditionalInfo()))
+                .forEach(t -> t.setAdditionalInfo("Expense plan: " + name));
         audit.record(user.getId(), Area.FINANCE, "Renamed expense plan", id, plan.name + " to " + name);
         plan.name = name;
     }

@@ -16,15 +16,15 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByUsername(String username);
 
-    Optional<User> findByEmail(String email);
+    Optional<User> findByEmailLookup(String emailLookup);
 
     boolean existsByUsername(String username);
 
-    boolean existsByEmail(String email);
+    boolean existsByEmailLookup(String emailLookup);
 
     @Query("""
             select new in.srinithamizh.oxyvault.dto.UserProfile(
-                u.id, concat(u.firstName, ' ', u.lastName), u.username, u.email, u.role
+                u.id, u.firstName, u.lastName, u.username, u.email, u.role
             )
             from User u
             order by u.username

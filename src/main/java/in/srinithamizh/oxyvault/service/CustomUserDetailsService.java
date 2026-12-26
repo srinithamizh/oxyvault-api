@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.service;
 
+import in.srinithamizh.oxyvault.crypto.FieldCipher;
 import in.srinithamizh.oxyvault.entity.User;
 import in.srinithamizh.oxyvault.exception.UserNotFoundException;
 import in.srinithamizh.oxyvault.repository.UserRepository;
@@ -8,13 +9,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.stereotype.Service;
 
-import java.util.Locale;
 import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
 public class CustomUserDetailsService implements UserDetailsService {
 
+    private final FieldCipher cipher;
     private final UserRepository userRepository;
 
     /**
@@ -40,7 +41,7 @@ public class CustomUserDetailsService implements UserDetailsService {
     private Optional<User> findByIdentifier(String identifier) {
         if (identifier.indexOf('@') >= 0) {
             // Emails are stored lower-cased. Fall back to username for legacy accounts containing '@'.
-            return userRepository.findByEmail(identifier.toLowerCase(Locale.ROOT))
+            return userRepository.findByEmailLookup(cipher.emailLookup(identifier))
                     .or(() -> userRepository.findByUsername(identifier));
         }
         return userRepository.findByUsername(identifier);

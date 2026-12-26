@@ -13,19 +13,20 @@ Redact credentials in logs and tracing.
 
 ## Secrets and database
 
-Mount these two files read-only from the deployment platform's secret manager, or
+Mount these files read-only from the deployment platform's secret manager, or
 inject environment variables with the same names through its secret bindings.
 
 | Secret file | Content |
 | --- | --- |
 | `/run/secrets/JWT_SECRET_KEY` | Generate at least 32 random bytes with a secure generator and store the Base64 text without a trailing newline. Share the same value across API replicas. |
 | `/run/secrets/POSTGRES_PASSWORD` | Password for the application's PostgreSQL role |
+| `/run/secrets/DATA_ENCRYPTION_KEY` | Base64 encoding of exactly 32 random bytes, separate from the JWT key. Generate once per database with `openssl rand -base64 32`. |
 
 The signing key uses its literal text as key material. Keep existing key text
 unchanged when moving it into the secret store. For rotation, update the secret
 and restart all replicas together. Changing the key invalidates existing tokens.
 Coordinate database password rotation with the database provider and restart the
-API connection pools. Never put either value into the UI or an image build argument.
+API connection pools. Keep all secrets out of the UI and image build arguments.
 
 Set `POSTGRES_HOST`, `POSTGRES_PORT` (default 5432), `POSTGRES_DB` and
 `POSTGRES_USER`. Use a private, session-capable PostgreSQL endpoint that supports
@@ -36,6 +37,43 @@ Install the database CA in that trust store if necessary. Avoid overriding
 
 The local Compose service publishes only 127.0.0.1:5432. It is for development.
 Changing a hosted database's firewall is separate from updating Compose.
+
+## Selective database encryption
+
+Every environment needs `DATA_ENCRYPTION_KEY`. Use a separate key in the local
+ignored `.env`. For Cloud Run, bind a pinned Secret Manager version to that
+environment variable on every replica. Back up the key separately from the
+database. Losing it makes encrypted records unreadable. Changing the secret
+alone will prevent startup. Key rotation requires a separate data migration.
+
+The API uses AES-256-GCM for user first and last names, email, source last
+four digits, source and loan providers, transaction descriptions and notes,
+favorite descriptions and audit details. Email uniqueness and login use a
+keyed HMAC lookup. Passwords remain hashed. Usernames, amounts, dates, IDs,
+account and loan labels, plan titles and categories remain readable in SQL.
+Keep private information out of those labels. Existing backups may contain
+plaintext and must remain protected.
+
+### First rollout
+
+1. A new empty database needs only the key. For an existing database, rehearse
+   on an isolated PostgreSQL restore first. Use the current application schema.
+   Check migration duration, available space and startup time limits. The
+   migration rewrites affected tables in one transaction and requires ALTER,
+   CREATE, SELECT and UPDATE privileges. Large databases may need an extended
+   maintenance window.
+2. Block traffic, stop all older writers including scheduled jobs, and take a
+   restorable backup. Avoid traffic splitting with old Cloud Run revisions.
+3. Start one instance with the new key and `DATA_ENCRYPTION_MIGRATE=true`.
+   Before Hibernate starts, the API widens columns, encrypts legacy values,
+   builds the unique email lookup and records a key check in `field_encryption`.
+   PostgreSQL rolls back the migration if any step fails. A subsequent startup
+   verifies the key and skips the completed migration.
+4. Remove `DATA_ENCRYPTION_MIGRATE`, keep the same key and restart. Verify
+   email login, profiles, transaction notes and account details before reopening
+   traffic. Preserve the metadata table with all backups. To roll back to the
+   old application before reopening traffic, restore the pre-migration backup.
+   Never run the old version against migrated data.
 
 ## HTTPS and WebSockets
 

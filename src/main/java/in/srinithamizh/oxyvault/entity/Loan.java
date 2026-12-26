@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.entity;
 
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import in.srinithamizh.oxyvault.enums.LoanDirection;
 import in.srinithamizh.oxyvault.enums.DebitKind;
@@ -29,6 +30,8 @@ public class Loan {
     @Enumerated(EnumType.STRING) @Column(nullable = false)
     private LoanDirection direction;
     private String name;
+    @Convert(converter = EncryptedText.LoanProvider.class)
+    @Column(name = "provider", columnDefinition = "text")
     private String provider;
     @Column(precision = 19, scale = 2)
     private BigDecimal principal;

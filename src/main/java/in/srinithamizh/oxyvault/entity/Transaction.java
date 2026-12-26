@@ -1,5 +1,6 @@
 package in.srinithamizh.oxyvault.entity;
 
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import in.srinithamizh.oxyvault.enums.Currency;
 import jakarta.persistence.*;
 import lombok.*;
@@ -25,7 +26,8 @@ public class Transaction {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, length = 500)
+    @Convert(converter = EncryptedText.TransactionDescription.class)
+    @Column(name = "description", nullable = false, columnDefinition = "text")
     private String description;
 
     @Column(nullable = false, precision = 19, scale = 2)
@@ -47,7 +49,8 @@ public class Transaction {
     @Column(nullable = false, length = 3)
     private Currency currency;
 
-    @Column(name = "additional_description", length = 2000)
+    @Convert(converter = EncryptedText.TransactionAdditionalInfo.class)
+    @Column(name = "additional_description", columnDefinition = "text")
     private String additionalInfo;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
