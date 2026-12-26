@@ -43,7 +43,8 @@ public class SavingsGoalController {
         var goals = em.createQuery("""
                 from SavingsGoal where ownerId=:owner order by archived, deadline nulls last, name, id
                 """,SavingsGoal.class).setParameter("owner",owner).getResultList();
-        return new Portfolio(balances.liquid(owner),balances.reserved(owner),goals);
+        var reserved = goals.stream().map(goal -> goal.saved).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new Portfolio(balances.liquid(owner), reserved, goals);
     }
 
     private SavingsGoal owned(UUID owner, UUID id) {

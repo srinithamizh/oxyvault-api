@@ -33,8 +33,7 @@ public class CustomUserDetailsService implements UserDetailsService {
      * Used by the JWT filter. The token subject is always the exact username.
      */
     public UserPrincipal loadByUsername(String username) {
-        return userRepository.findByUsername(username)
-                .map(UserPrincipal::from)
+        return userRepository.findSessionPrincipal(username)
                 .orElseThrow(() -> new UserNotFoundException("User not found"));
     }
 

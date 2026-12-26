@@ -14,6 +14,12 @@ import java.util.UUID;
 
 public interface UserRepository extends JpaRepository<User, UUID> {
 
+    @Query("""
+            select new in.srinithamizh.oxyvault.security.UserPrincipal(u.id, u.username, u.role, u.tokenVersion)
+            from User u where u.username = :username
+            """)
+    Optional<in.srinithamizh.oxyvault.security.UserPrincipal> findSessionPrincipal(String username);
+
     Optional<User> findByUsername(String username);
 
     Optional<User> findByEmailLookup(String emailLookup);

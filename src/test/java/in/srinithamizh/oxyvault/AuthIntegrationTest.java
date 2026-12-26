@@ -49,6 +49,11 @@ class AuthIntegrationTest {
         for (String column : java.util.List.of("first_name", "last_name", "email")) {
             org.junit.jupiter.api.Assertions.assertTrue(row.get(column).toString().startsWith("ov1:"));
         }
+        var principal = userRepository.findSessionPrincipal(username).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertNull(principal.getPassword());
+        org.junit.jupiter.api.Assertions.assertNull(principal.getEmail());
+        org.junit.jupiter.api.Assertions.assertNull(principal.getFirstName());
+        org.junit.jupiter.api.Assertions.assertNull(principal.getLastName());
         var profile = userRepository.findAllUserProfiles(org.springframework.data.domain.Pageable.unpaged())
                 .stream().filter(u -> username.equals(u.username())).findFirst().orElseThrow();
         org.junit.jupiter.api.Assertions.assertEquals("Alice Example", profile.name());

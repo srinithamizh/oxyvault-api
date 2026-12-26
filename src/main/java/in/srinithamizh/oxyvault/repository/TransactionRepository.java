@@ -43,7 +43,9 @@ public interface TransactionRepository
     Page<Transaction> findAll(Specification<Transaction> specification, Pageable pageable);
 
     @Query("""
-            select t.id, t.createdAt, t.description, t.amount, c.id, c.name, c.type, s.name, t.loanId, t.loanInterest, l.kind
+            select t.id, t.createdAt,
+                   case when row_number() over (order by t.createdAt desc, t.id desc) <= 5 then t.description else null end,
+                   t.amount, c.id, c.name, c.type, s.name, t.loanId, t.loanInterest, l.kind
             from Transaction t join t.category c join t.source s
             left join Loan l on l.id = t.loanId and l.userId = t.user.id
             where t.user.id = :userId and t.createdAt >= :start and t.createdAt < :end

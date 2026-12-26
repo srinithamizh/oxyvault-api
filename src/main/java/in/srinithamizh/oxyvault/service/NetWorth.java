@@ -14,20 +14,32 @@ public class NetWorth {
     public record Breakdown(BigDecimal investments, BigDecimal receivable, BigDecimal borrowed,
                             BigDecimal cards, BigDecimal total) {}
 
-    public Breakdown calculate(UUID owner, BigDecimal liquid) {
-        // Legacy loan sources are already represented by loans. Goal reserves remain in liquid assets.
+    public record Snapshot(BigDecimal liquid, BigDecimal reserved, Breakdown netWorth) {}
+
+    public Snapshot calculate(UUID owner) {
+        // Aggregate independently to avoid multiplying balances across loans, accounts and goals.
         return jdbc.queryForObject("""
-                select coalesce(sum(case when kind is not null then outstanding else 0 end),0),
-                       coalesce(sum(case when kind is null and direction='DEBIT' then outstanding else 0 end),0),
-                       coalesce(sum(case when kind is null and direction='CREDIT' then outstanding else 0 end),0),
-                       (select coalesce(sum(balance),0) from sources where user_id=? and type='CARD' and settled_at is null)
-                from loans where user_id=? and deleted_at is null and outstanding>0
+                select assets.liquid, assets.cards, loans.invested, loans.owed, loans.debt,
+                       (select coalesce(sum(saved),0) from savings_goals where owner_id=?) as reserved
+                from (
+                    select coalesce(sum(case when type in ('BANK','CASH') then balance else 0 end),0) as liquid,
+                           coalesce(sum(case when type='CARD' then balance else 0 end),0) as cards
+                    from sources where user_id=? and settled_at is null
+                ) assets cross join (
+                    select coalesce(sum(case when kind is not null then outstanding else 0 end),0) as invested,
+                           coalesce(sum(case when kind is null and direction='DEBIT' then outstanding else 0 end),0) as owed,
+                           coalesce(sum(case when kind is null and direction='CREDIT' then outstanding else 0 end),0) as debt
+                    from loans where user_id=? and deleted_at is null and outstanding>0
+                ) loans
                 """, (rs,i) -> {
-            var invested = rs.getBigDecimal(1);
-            var owed = rs.getBigDecimal(2);
-            var debt = rs.getBigDecimal(3);
-            var cards = rs.getBigDecimal(4);
-            return new Breakdown(invested, owed, debt, cards, liquid.add(invested).add(owed).subtract(debt).subtract(cards));
-        }, owner, owner);
+            var liquid = rs.getBigDecimal("liquid");
+            var invested = rs.getBigDecimal("invested");
+            var owed = rs.getBigDecimal("owed");
+            var debt = rs.getBigDecimal("debt");
+            var cards = rs.getBigDecimal("cards");
+            // Reserved savings remain part of liquid assets for net worth.
+            var total = liquid.add(invested).add(owed).subtract(debt).subtract(cards);
+            return new Snapshot(liquid, rs.getBigDecimal("reserved"), new Breakdown(invested, owed, debt, cards, total));
+        }, owner, owner, owner);
     }
 }

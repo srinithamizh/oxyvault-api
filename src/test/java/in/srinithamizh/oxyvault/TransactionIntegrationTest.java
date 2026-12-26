@@ -542,6 +542,8 @@ class TransactionIntegrationTest {
                 .andExpect(jsonPath("$.categories.length()").value(1))
                 .andExpect(jsonPath("$.categories[0].amount").value(51.25))
                 .andExpect(jsonPath("$.recent.length()").value(5))
+                .andExpect(jsonPath("$.recent[0].description").value("Transaction"))
+                .andExpect(jsonPath("$.recent[4].description").value("Transaction"))
                 .andExpect(jsonPath("$.recent[0].type").value("INCOME"));
         mockMvc.perform(get("/dashboard").header("Authorization", "Bearer " + registerAndLogin(uniqueName())))
                 .andExpect(status().isOk())

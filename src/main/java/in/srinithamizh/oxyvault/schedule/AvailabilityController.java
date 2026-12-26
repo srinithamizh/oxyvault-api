@@ -5,7 +5,6 @@ import java.util.function.Function;
 import in.srinithamizh.oxyvault.enums.LoanDirection;
 import in.srinithamizh.oxyvault.repository.LoanRepository;
 import in.srinithamizh.oxyvault.security.UserPrincipal;
-import in.srinithamizh.oxyvault.service.SavingsBalances;
 import in.srinithamizh.oxyvault.service.NetWorth;
 import java.math.RoundingMode;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +24,6 @@ import static in.srinithamizh.oxyvault.schedule.Schedule.Action.*;
 @RequiredArgsConstructor
 public class AvailabilityController {
     private final NetWorth wealth;
-    private final SavingsBalances balances;
     private final JdbcTemplate jdbc;
     private final ScheduleRepository schedules;
     private final LoanRepository loans;
@@ -45,8 +43,9 @@ public class AvailabilityController {
         int daysLeft = today.lengthOfMonth() - today.getDayOfMonth() + 1;
         var window = new PaymentWindow(today);
         var owner = user.getId();
-        var liquid = balances.liquid(owner);
-        var savings = balances.reserved(owner);
+        var snapshot = wealth.calculate(owner);
+        var liquid = snapshot.liquid();
+        var savings = snapshot.reserved();
         // Include the first five even across month boundaries. Undated plans only affect available spending.
         var horizon = end.isAfter(today.plusDays(6)) ? end : today.plusDays(6);
         jdbc.query("""
@@ -114,6 +113,6 @@ public class AvailabilityController {
         var available = liquid.subtract(savings).subtract(window.plans).subtract(window.installments).subtract(window.scheduled);
         var limit = available.max(ZERO).divide(BigDecimal.valueOf(daysLeft), 2, RoundingMode.DOWN);
         return new Available(end, liquid, window.plans, window.installments, window.scheduled, window.unpriced,
-                savings, available, today, daysLeft, limit, wealth.calculate(owner, liquid), window.forecast());
+                savings, available, today, daysLeft, limit, snapshot.netWorth(), window.forecast());
     }
 }

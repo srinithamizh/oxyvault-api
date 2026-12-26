@@ -116,6 +116,8 @@ public class SecurityConfig {
 
         configuration.setExposedHeaders(List.of("X-Request-Id", "Retry-After"));
         configuration.setAllowCredentials(true);
+        // Reuse successful browser preflights. Actual requests still pass CORS and authentication.
+        configuration.setMaxAge(600L);
 
         UrlBasedCorsConfigurationSource source =
                 new UrlBasedCorsConfigurationSource();

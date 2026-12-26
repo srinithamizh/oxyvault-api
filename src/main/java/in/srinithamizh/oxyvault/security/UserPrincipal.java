@@ -39,6 +39,11 @@ public final class UserPrincipal implements UserDetails {
     private final long tokenVersion;
     private final List<SimpleGrantedAuthority> authorities;
 
+    // Token validation needs the current role and version, never credentials or private profile fields.
+    public UserPrincipal(UUID id, String username, Role role, long tokenVersion) {
+        this(username, null, role, tokenVersion, id, null, null, null);
+    }
+
     public UserPrincipal(String username, String password, Role role, long tokenVersion, UUID id, String firstName, String lastName, String email) {
         this.username = username;
         this.password = password;
