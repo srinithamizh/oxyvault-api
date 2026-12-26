@@ -5,6 +5,10 @@ spring:
     compose:
       enabled: false
   datasource:
+    hikari:
+      minimum-idle: 0
+      idle-timeout: 60000
+      keepalive-time: 0
     url: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT:5432}/${POSTGRES_DB}?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory
 
 server:

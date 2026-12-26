@@ -31,13 +31,33 @@ API connection pools. Keep all secrets out of the UI and image build arguments.
 
 Set `POSTGRES_HOST`, `POSTGRES_PORT` (default 5432), `POSTGRES_DB` and
 `POSTGRES_USER`. Use a private, session-capable PostgreSQL endpoint that supports
-LISTEN/NOTIFY. Allow inbound connections only from the API network. The production
+LISTEN/NOTIFY. For a Neon pooled host, the API removes the endpoint's
+`-pooler` suffix for the dedicated notification listener only. Allow outbound
+access to the matching direct endpoint and budget one direct connection per
+API instance. Normal database queries continue using the configured host.
+Allow inbound connections only from the API network. The production
 JDBC URL verifies both the server certificate and hostname using the JVM trust store.
 Install the database CA in that trust store if necessary. Avoid overriding
 `SPRING_DATASOURCE_URL` as it replaces those TLS settings.
 
 The local Compose service publishes only 127.0.0.1:5432. It is for development.
 Changing a hosted database's firewall is separate from updating Compose.
+
+## Neon Free and idle sessions
+
+Keep Cloud Run minimum instances at zero and avoid periodic database probes.
+The production pool allows zero idle connections and retires unused ones after
+roughly a minute. The dedicated listener runs only while a socket or long
+poll is subscribed. Deploy the UI too so background tabs release subscriptions.
+
+The posting worker checks every 15 seconds while subscribed or once after
+authenticated traffic. Due transactions wait during inactivity. Cloud Run may
+also suspend CPU between requests. A returning live session triggers catch-up
+in batches of up to 100 per tick. Do not rely on exact posting times.
+
+Monitor compute, storage and egress in Neon. Check that compute suspends after
+all clients disconnect and the provider idle period elapses. Other database
+clients, cold starts and sustained usage can still consume the free allowance.
 
 ## Selective database encryption
 

@@ -105,6 +105,10 @@ public class AccountSubscriptions {
         }
     }
 
+    public boolean hasSubscribers() {
+        return !streams.isEmpty() || !pending.isEmpty();
+    }
+
     @Scheduled(fixedDelay = 15000)
     public void heartbeat() {
         streams.values().forEach(set -> set.forEach(stream -> stream.send(null)));
