@@ -6,7 +6,8 @@ HTTP for development. Keep that profile off public networks.
 
 ## Browser authentication
 
-Deploy the UI and API together on the same HTTPS site. Follow the
+Prefer the same HTTPS site for the UI and API. For separate Vercel and Cloud
+Run sites, see [cross-site hosting](SESSION_SECURITY.md#cross-site-hosting). Follow the
 [session migration and verification guide](SESSION_SECURITY.md) before rollout.
 Preserve Cookie, Set-Cookie, Origin and the X-OxyVault headers at the proxy.
 Redact credentials in logs and tracing.

@@ -10,7 +10,7 @@ The API still signs and validates JWTs. The browser now manages the credential a
 | Scope | API host only, no Domain attribute, Path=/ |
 | HttpOnly | Page scripts cannot read the cookie via document.cookie |
 | Secure | The browser sends the cookie over HTTPS and WSS |
-| SameSite=Strict | The browser withholds the cookie on cross-site requests |
+| SameSite=Strict (default) | The browser withholds the cookie on cross-site requests |
 | Lifetime | Session cookie with no persistent expiry. The server enforces JWT_EXPIRATION in milliseconds, default 3600000 (one hour) |
 
 Closing a tab does not sign out. Browsers may restore session cookies after restart. Expired credentials cannot authorize requests even if the cookie remains. There is no automatic refresh or extension of the JWT lifetime.
@@ -36,6 +36,16 @@ HttpOnly reduces credential theft through injected scripts. A script running in 
 - Example production settings are `VITE_API_BASE_URL=https://api.example.com`, `CORS_ALLOWED_ORIGINS=https://app.example.com` and `SPRING_PROFILES_ACTIVE=prod`. Use exact trusted UI origins separated by commas. Unrelated sites cannot share this Strict cookie. Use a same-site API hostname or a reverse proxy. Only trusted services should share the API host because cookies are shared across ports.
 - Enable WSS upgrades, forward Origin and cookies, allow both X-OxyVault headers and disable caching of authenticated responses at the proxy. Keep the API's production TLS requirements in [PRODUCTION.md](PRODUCTION.md).
 - Local HTTP uses `oxyvault-session` without Secure. Use localhost for both services or the same LAN IP for both. Vite development aligns localhost and 192.168.x.x hosts when using HTTP. Add each UI origin including its port to the API allowlist. Use synthetic data on trusted local networks only.
+
+### Cross-site hosting
+
+For a Vercel UI calling a Cloud Run URL on a different site, set
+`SESSION_COOKIE_CROSS_SITE=true` in the API production environment and set
+`CORS_ALLOWED_ORIGINS` to the exact trusted HTTPS UI origin without a trailing
+slash. Login and logout then use `SameSite=None; Secure; HttpOnly; Partitioned`.
+Keep credentialed fetch and the custom client header enabled. Sign in again
+after changing modes. Browsers that block this storage may still require a
+same-site API hostname. In that setup remove the flag to restore Strict cookies.
 
 ## Verification
 
