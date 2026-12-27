@@ -14,13 +14,30 @@ public class NetWorth {
     public record Breakdown(BigDecimal investments, BigDecimal receivable, BigDecimal borrowed,
                             BigDecimal cards, BigDecimal total) {}
 
-    public record Snapshot(BigDecimal liquid, BigDecimal reserved, Breakdown netWorth) {}
+    public record Snapshot(BigDecimal liquid, BigDecimal reserved, Breakdown netWorth, String financeRevision) {}
+
+    public record Investment(UUID id, String name, String kind, BigDecimal principal, java.time.LocalDate maturityDate) {}
+    public record Details(BigDecimal liquid, Breakdown netWorth, java.util.List<Investment> investments, String financeRevision) {}
+
+    @org.springframework.transaction.annotation.Transactional(readOnly = true,
+            isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Details details(UUID owner) {
+        var balances = calculate(owner);
+        var investments = jdbc.query("""
+                select id, name, kind, outstanding, maturity_date from loans
+                where user_id=? and deleted_at is null and outstanding>0 and kind is not null
+                order by maturity_date nulls last, name, id
+                """, (rs, i) -> new Investment(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                        rs.getBigDecimal(4), rs.getObject(5, java.time.LocalDate.class)), owner);
+        return new Details(balances.liquid(), balances.netWorth(), investments, balances.financeRevision());
+    }
 
     public Snapshot calculate(UUID owner) {
         // Aggregate independently to avoid multiplying balances across loans, accounts and goals.
         return jdbc.queryForObject("""
                 select assets.liquid, assets.cards, loans.invested, loans.owed, loans.debt,
-                       (select coalesce(sum(saved),0) from savings_goals where owner_id=?) as reserved
+                       (select coalesce(sum(saved),0) from savings_goals where owner_id=?) as reserved,
+                       (select finance_revision from users where id=?) as revision
                 from (
                     select coalesce(sum(case when type in ('BANK','CASH') then balance else 0 end),0) as liquid,
                            coalesce(sum(case when type='CARD' then balance else 0 end),0) as cards
@@ -39,7 +56,7 @@ public class NetWorth {
             var cards = rs.getBigDecimal("cards");
             // Reserved savings remain part of liquid assets for net worth.
             var total = liquid.add(invested).add(owed).subtract(debt).subtract(cards);
-            return new Snapshot(liquid, rs.getBigDecimal("reserved"), new Breakdown(invested, owed, debt, cards, total));
-        }, owner, owner, owner);
+            return new Snapshot(liquid, rs.getBigDecimal("reserved"), new Breakdown(invested, owed, debt, cards, total), rs.getString("revision"));
+        }, owner, owner, owner, owner);
     }
 }

@@ -41,7 +41,7 @@ public class LoanSchedules {
                 loan.getUserId(), loan.getId(), action);
         if (existing.isPresent()) {
             var s = existing.get();
-            if (Boolean.TRUE.equals(s.automatic) && movement != null && s.expectedStep < loan.getPayments().size()) {
+            if (Boolean.TRUE.equals(s.automatic) && movement != null && s.expectedStep < loan.paymentStep()) {
                 history.save(new PostingEvent(s, "ALREADY_PAID", movement.getId()));
                 advance(s, loan);
             }
@@ -50,24 +50,65 @@ public class LoanSchedules {
         // Never restart a stopped plan or override a custom schedule.
         if (schedules.existsByOwnerIdAndPlanLoanIdAndPlanAction(loan.getUserId(), loan.getId(), action)) return;
         var due = nextDate(loan);
-        if (due == null || due.isBefore(LocalDate.now(zone)) || loan.getOpeningTransactionId() == null) return;
-        var opening = transactions.findByIdAndUserId(loan.getOpeningTransactionId(), loan.getUserId()).orElse(null);
+        if (due == null || due.isBefore(LocalDate.now(zone))) return;
+        if (loan.getImportedContributions() == null && loan.getOpeningTransactionId() == null) return;
+        var opening = loan.getImportedContributions() != null ? movement : transactions.findByIdAndUserId(loan.getOpeningTransactionId(), loan.getUserId()).orElse(null);
         if (opening == null) return;
+        start(loan, zone, opening.getSource().getId(), opening.getPayment().getId());
+    }
+
+    public void start(Loan loan, ZoneId zone, java.util.UUID source, java.util.UUID method) {
+        boolean emi = !loan.getInstallments().isEmpty();
+        var action = emi ? REPAYMENT : CONTRIBUTION;
         var s = new Schedule();
         s.ownerId = loan.getUserId();
         s.automatic = true;
         var frequency = emi ? Schedule.Frequency.MONTHLY : Schedule.Frequency.valueOf(loan.getFrequency().name());
         var anchor = emi ? loan.getInstallments().getFirst().getDueDate() : loan.getStartDate();
-        s.plan = new Schedule.Plan(loan.getName(), action, opening.getSource().getId(), opening.getPayment().getId(),
+        s.plan = new Schedule.Plan(loan.getName(), action, source, method,
                 null, loan.getId(), null, null, anchor, null, LocalTime.of(9, 0), zone.getId(),
                 frequency, 1, 1 << (anchor.getDayOfWeek().getValue() - 1));
         advance(s, loan);
         schedules.save(s);
     }
 
+    // Keep the selected funding account, local time and any deliberately skipped dates.
+    public void editInvestment(Loan loan, boolean reanchor, boolean termChanged) {
+        for (var s : schedules.findByOwnerIdAndPlanLoanIdAndActiveTrue(loan.getUserId(), loan.getId())) {
+            if (!Boolean.TRUE.equals(s.automatic)) {
+                if (reanchor || termChanged) {
+                    throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                            "Stop the linked custom schedule before changing investment dates or tenure.");
+                }
+                continue;
+            }
+            var due = nextDate(loan);
+            if (due == null) {
+                history.save(new PostingEvent(s, "STOPPED", null));
+                s.queue(null);
+                continue;
+            }
+            var p = s.plan;
+            var anchor = loan.getStartDate();
+            var amount = loan.getKind().fixedContribution() ? loan.getFirstContribution() : null;
+            s.expectedStep = loan.paymentStep();
+            s.plan = new Schedule.Plan(loan.getName() + " · Contribution " + (s.expectedStep + 2),
+                    CONTRIBUTION, p.sourceId(), p.paymentId(), null, loan.getId(), amount, null,
+                    anchor, null, p.localTime(), p.timeZone(), Schedule.Frequency.valueOf(loan.getFrequency().name()),
+                    1, 1 << (anchor.getDayOfWeek().getValue() - 1));
+            if (reanchor || (amount != null && (p.amount() == null || amount.compareTo(p.amount()) != 0))) {
+                s.queue(reanchor ? due : s.dueDate);
+                if (!s.nextRun.isAfter(Instant.now())) {
+                    s.failure = "Review this due contribution after editing the investment.";
+                    history.save(new PostingEvent(s, "FAILED", null));
+                }
+            }
+        }
+    }
+
     private LocalDate nextDate(Loan loan) {
         if (loan.getOutstanding().signum() <= 0) return null;
-        int paid = loan.getPayments().size();
+        int paid = loan.paymentStep();
         if (!loan.getInstallments().isEmpty()) {
             return paid < loan.getInstallments().size() ? loan.getInstallments().get(paid).getDueDate() : null;
         }
@@ -76,7 +117,7 @@ public class LoanSchedules {
     }
 
     void advance(Schedule s, Loan loan) {
-        s.expectedStep = loan.getPayments().size();
+        s.expectedStep = loan.paymentStep();
         var due = nextDate(loan);
         if (due == null) {
             s.queue(null);

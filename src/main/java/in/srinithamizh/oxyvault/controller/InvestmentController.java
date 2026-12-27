@@ -41,6 +41,12 @@ public class InvestmentController {
         return service.create(user.getId(), request);
     }
 
+    @PutMapping("/{id}")
+    public Loan edit(@AuthenticationPrincipal UserPrincipal user, @PathVariable UUID id,
+                     @RequestParam int expectedPayments, @Valid @RequestBody LoanRequest request) {
+        return service.editInvestment(user.getId(), id, expectedPayments, request);
+    }
+
     @PostMapping("/{id}/payments")
     public Loan pay(@AuthenticationPrincipal UserPrincipal user, @PathVariable UUID id,
                     @Valid @RequestBody LoanRequest.Repayment request) {

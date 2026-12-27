@@ -242,15 +242,25 @@ public class TransactionService {
                 + " · " + transaction.getSource().getName() + " · " + transaction.getCategory().getName();
     }
 
-    Transaction postLoan(Loan loan, LoanRequest.Movement movement, boolean income, String label,
-                         BigDecimal amount, BigDecimal interest) {
-        UUID owner = loan.getUserId();
-        User user = userRepository.getReferenceById(owner);
+    private Source loanSource(UUID owner, LoanRequest.Movement movement) {
+        if (movement.sourceId() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose an account.");
         Source source = lockOwnedSources(owner, List.of(movement.sourceId())).get(movement.sourceId());
         if (source.getType() != SourceType.CASH && source.getType() != SourceType.BANK) {
             throw new in.srinithamizh.oxyvault.exception.TransactionReferenceConflictException(
                     "Choose a cash or bank account.");
         }
+        return source;
+    }
+
+    UUID futurePaymentMethod(UUID owner, LoanRequest.Movement movement) {
+        return resolvePayment(loanSource(owner, movement), movement.paymentId(), owner).getId();
+    }
+
+    Transaction postLoan(Loan loan, LoanRequest.Movement movement, boolean income, String label,
+                         BigDecimal amount, BigDecimal interest) {
+        UUID owner = loan.getUserId();
+        User user = userRepository.getReferenceById(owner);
+        Source source = loanSource(owner, movement);
         PaymentMethod method = resolvePayment(source, movement.paymentId(), owner);
         CategoryType type = income ? CategoryType.INCOME : CategoryType.EXPENSE;
         Category category = categoryRepository.findFirstByUserIdAndTypeAndNameIgnoreCase(owner, type, label)

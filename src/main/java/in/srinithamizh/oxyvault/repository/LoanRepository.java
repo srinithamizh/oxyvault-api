@@ -15,6 +15,7 @@ import java.util.UUID;
 
 public interface LoanRepository extends JpaRepository<Loan, UUID> {
     interface Commitment {
+        String getName();
         UUID getId();
         in.srinithamizh.oxyvault.enums.LoanDirection getDirection();
         DebitKind getKind();
@@ -26,9 +27,9 @@ public interface LoanRepository extends JpaRepository<Loan, UUID> {
     }
 
     @Query("""
-            select l.id as id, l.direction as direction, l.kind as kind, l.outstanding as outstanding,
+            select l.id as id, l.name as name, l.direction as direction, l.kind as kind, l.outstanding as outstanding,
                    l.firstContribution as firstContribution, l.contributionCount as contributionCount,
-                   size(l.payments) as paymentCount, size(l.installments) as installmentCount
+                   size(l.payments) + coalesce(l.importedContributions, 1) - 1 as paymentCount, size(l.installments) as installmentCount
             from Loan l where l.userId = :owner and l.deletedAt is null and l.outstanding > 0 and l.id in :ids
             """)
     List<Commitment> commitments(UUID owner, Set<UUID> ids);

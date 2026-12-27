@@ -31,7 +31,12 @@ public class AvailabilityController {
     public record Available(LocalDate through, BigDecimal liquid, BigDecimal plans, BigDecimal installments,
                             BigDecimal scheduled, int unpriced, BigDecimal savings, BigDecimal available,
                             LocalDate today, int daysLeft, BigDecimal dailyLimit, NetWorth.Breakdown netWorth,
-                            PaymentWindow.Forecast forecast) {}
+                            PaymentWindow.Forecast forecast, String financeRevision) {}
+
+    @GetMapping("/net-worth")
+    public NetWorth.Details details(@AuthenticationPrincipal UserPrincipal user) {
+        return wealth.details(user.getId());
+    }
 
     @GetMapping("/availability")
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
@@ -46,7 +51,7 @@ public class AvailabilityController {
         var snapshot = wealth.calculate(owner);
         var liquid = snapshot.liquid();
         var savings = snapshot.reserved();
-        // Include the first five even across month boundaries. Undated plans only affect available spending.
+        // Cover both the spending month and the seven-day forecast. Undated plans only affect available spending.
         var horizon = end.isAfter(today.plusDays(6)) ? end : today.plusDays(6);
         jdbc.query("""
                 with pending as (
@@ -58,23 +63,17 @@ public class AvailabilityController {
                         where x.user_id=? and x.plan_item_id is not null group by x.plan_item_id
                     ) t on t.plan_item_id=i.id
                     where p.user_id=? and p.status='ACTIVE' and i.kind='EXPENSE'
-                ), ranked as (
-                    select due_date,title,amount,row_number() over(order by due_date nulls last,title,id) as pos
-                    from pending where amount>0
                 )
-                select due_date,title,amount from ranked where due_date is null or due_date<=? or pos<=5
+                select due_date,title,amount from pending where amount>0 and (due_date is null or due_date<=?)
                 """, rs -> {
             window.add(rs.getObject(1,LocalDate.class), rs.getString(2), PaymentWindow.Kind.PLAN, rs.getBigDecimal(3));
         }, owner, owner, horizon);
         // Installments are authoritative even if automatic posting was stopped.
         jdbc.query("""
-                select due_date,name,amount from (
-                    select i.due_date,l.name,i.principal+i.interest as amount,
-                           row_number() over(order by i.due_date,l.name,i.id) as pos
-                    from loan_installments i join loans l on l.id=i.loan_id
-                    where l.user_id=? and l.deleted_at is null and l.direction='CREDIT' and l.outstanding>0
-                    and i.paid_on is null
-                ) ranked where due_date<=? or pos<=5
+                select i.due_date,l.name,i.principal+i.interest as amount
+                from loan_installments i join loans l on l.id=i.loan_id
+                where l.user_id=? and l.deleted_at is null and l.direction='CREDIT' and l.outstanding>0
+                and i.paid_on is null and i.due_date<=?
                 """, rs -> {
             window.add(rs.getObject(1,LocalDate.class), rs.getString(2), PaymentWindow.Kind.EMI, rs.getBigDecimal(3));
         }, owner, horizon);
@@ -107,12 +106,16 @@ public class AvailabilityController {
                     window.add(day, p.name(), kind, principal.add(Objects.requireNonNullElse(p.interest(),ZERO)));
                     outstanding = outstanding.subtract(principal);
                     if (outstanding.signum()==0) break;
-                } else window.add(day, p.name(), kind, amount);
+                } else {
+                    String name = p.action() == CONTRIBUTION && loan != null && Boolean.TRUE.equals(s.automatic)
+                            ? loan.getName() + " · Contribution " + (step + 2) : p.name();
+                    window.add(day, name, kind, amount);
+                }
             }
         }
         var available = liquid.subtract(savings).subtract(window.plans).subtract(window.installments).subtract(window.scheduled);
         var limit = available.max(ZERO).divide(BigDecimal.valueOf(daysLeft), 2, RoundingMode.DOWN);
         return new Available(end, liquid, window.plans, window.installments, window.scheduled, window.unpriced,
-                savings, available, today, daysLeft, limit, snapshot.netWorth(), window.forecast());
+                savings, available, today, daysLeft, limit, snapshot.netWorth(), window.forecast(), snapshot.financeRevision());
     }
 }

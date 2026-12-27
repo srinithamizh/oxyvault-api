@@ -129,7 +129,7 @@ public class ScheduleService {
             var kind = loan.getKind();
             require((p.action() == REPAYMENT) == (kind == null), "Choose a matching payment type.");
             if (previous == null || !p.loanId().equals(previous.loanId()) || previous.action() != p.action()) {
-                s.expectedStep = loan.getPayments().size();
+                s.expectedStep = loan.paymentStep();
             }
             if (p.action() == PAYOUT) {
                 require(p.frequency() == ONCE, "Payouts are one-time payments.");
@@ -218,9 +218,9 @@ public class ScheduleService {
         boolean payout = p.action() == PAYOUT;
         boolean contribution = p.action() == CONTRIBUTION;
         boolean settled = loan.getOutstanding().signum() == 0;
-        boolean complete = contribution && loan.getPayments().size()+1 >= loan.getContributionCount();
+        boolean complete = contribution && loan.paymentStep()+1 >= loan.getContributionCount();
         // A manual payment may already have covered this occurrence.
-        if (settled || complete || (!payout && loan.getPayments().size() > s.expectedStep)) {
+        if (settled || complete || (!payout && loan.paymentStep() > s.expectedStep)) {
             s.expectedStep++;
             finish(s, "ALREADY_PAID", null, settled || complete);
             return;

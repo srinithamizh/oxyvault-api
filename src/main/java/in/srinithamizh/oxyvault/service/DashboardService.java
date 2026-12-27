@@ -26,6 +26,8 @@ import java.util.UUID;
 public class DashboardService {
     private final TransactionRepository transactions;
     private final JdbcTemplate jdbc;
+    private final BudgetProgress budgets;
+    private final in.srinithamizh.oxyvault.repository.SourceRepository sources;
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Dashboard currentMonth(UUID userId, ZoneId zone) {
@@ -61,13 +63,22 @@ public class DashboardService {
         var spent = expense.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         var saved = received.subtract(spent);
         var rate = received.signum() == 0 ? null : saved.movePointRight(2).divide(received, 1, RoundingMode.HALF_UP);
-        var goal = jdbc.query("""
-                select name, saved, target from savings_goals
-                where owner_id=? and not archived and saved>0
-                order by saved/target desc, deadline nulls last, id limit 1
-                """, (rs, i) -> new Dashboard.Milestone(rs.getString(1),
-                        rs.getBigDecimal(2).movePointRight(2).divide(rs.getBigDecimal(3),0,RoundingMode.DOWN).intValueExact()),
-                userId).stream().findFirst().orElse(null);
+        record GoalSnapshot(String revision, Dashboard.Milestone goal) {}
+        var snapshot = jdbc.queryForObject("""
+                select u.finance_revision, g.name, g.saved, g.target from users u
+                left join savings_goals g on g.owner_id=u.id and not g.archived and g.saved>0
+                where u.id=? order by g.saved/g.target desc, g.deadline nulls last, g.id limit 1
+                """, (rs, i) -> new GoalSnapshot(rs.getString(1), rs.getString(2) == null ? null :
+                        new Dashboard.Milestone(rs.getString(2), rs.getBigDecimal(3).movePointRight(2)
+                                .divide(rs.getBigDecimal(4),0,RoundingMode.DOWN).intValueExact())), userId);
+        var accounts = sources.findByUserIdAndTypeNotAndSettledAtIsNullOrderByNameAsc(userId,
+                in.srinithamizh.oxyvault.enums.SourceType.LOAN);
+        var alerts = budgets.forMonth(userId, start, zone).stream().map(row -> {
+            var limit = row.amount().add(row.carried());
+            var percent = row.spent().movePointRight(2).divide(limit, 0, RoundingMode.DOWN);
+            return new Dashboard.BudgetAlert(row.name(), percent.min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValue(),
+                    limit.subtract(row.spent()));
+        }).filter(alert -> alert.percent() >= 80).toList();
         var maturity = jdbc.query("""
                 select name, maturity_date from loans
                 where user_id=? and deleted_at is null and outstanding>0 and kind in ('FD','RD')
@@ -75,9 +86,9 @@ public class DashboardService {
                 """, (rs, i) -> new Dashboard.Maturity(rs.getString(1),rs.getObject(2,LocalDate.class)),
                 userId,today,today.plusDays(30)).stream().findFirst().orElse(null);
         var summary = new Dashboard.Summary(received, spent, saved, rate, previousThrough,
-                previous.getIncome(), previous.getExpense(), goal, maturity);
+                previous.getIncome(), previous.getExpense(), snapshot.goal(), maturity);
         return new Dashboard(days, categories.values().stream()
                 .sorted(Comparator.comparing(CategoryTotal::amount).reversed().thenComparing(CategoryTotal::name))
-                .toList(), entries.stream().limit(5).toList(), summary);
+                .toList(), entries.stream().limit(5).toList(), summary, accounts, alerts, snapshot.revision());
     }
 }

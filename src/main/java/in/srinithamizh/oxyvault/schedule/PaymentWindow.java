@@ -4,25 +4,24 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
-import java.util.PriorityQueue;
+import java.util.ArrayList;
 
 import static java.math.BigDecimal.ZERO;
 
-/** Keep only the next five dated payments, while counting every commitment in each period. */
+/** List this seven-day window separately from month-end spending commitments. */
 final class PaymentWindow {
     enum Kind { PLAN, EMI, INVESTMENT, REPAYMENT, EXPENSE }
     record Payment(LocalDate date, String name, Kind kind, BigDecimal amount) {}
     record Forecast(List<Payment> upcoming, int weekCount, BigDecimal weekTotal, int weekUnpriced, int overdue) {}
 
-    private static final int LIMIT = 5;
     private static final Comparator<Payment> ORDER = Comparator.comparing(Payment::date)
             .thenComparing(Payment::name).thenComparing(Payment::kind)
             .thenComparing(Payment::amount, Comparator.nullsLast(Comparator.naturalOrder()));
-    private final PriorityQueue<Payment> next = new PriorityQueue<>(ORDER.reversed());
+    private final List<Payment> next = new ArrayList<>();
     private final LocalDate today;
     private final LocalDate monthEnd;
     private final LocalDate weekEnd;
-    private int weekCount, weekUnpriced, overdue;
+    private int weekUnpriced, overdue;
     private BigDecimal weekTotal = ZERO;
     BigDecimal plans = ZERO, installments = ZERO, scheduled = ZERO;
     int unpriced;
@@ -34,8 +33,7 @@ final class PaymentWindow {
     }
 
     boolean needed(LocalDate day) {
-        return !day.isAfter(monthEnd) || !day.isAfter(weekEnd)
-                || next.size() < LIMIT || !day.isAfter(next.element().date());
+        return !day.isAfter(monthEnd) || !day.isAfter(weekEnd);
     }
 
     void add(LocalDate day, String name, Kind kind, BigDecimal amount) {
@@ -50,15 +48,13 @@ final class PaymentWindow {
         if (day == null) return;
         if (day.isBefore(today)) overdue++;
         else if (!day.isAfter(weekEnd)) {
-            weekCount++;
+            next.add(new Payment(day, name, kind, amount));
             if (amount == null) weekUnpriced++;
             else weekTotal = weekTotal.add(amount);
         }
-        next.add(new Payment(day, name, kind, amount));
-        if (next.size() > LIMIT) next.remove();
     }
 
     Forecast forecast() {
-        return new Forecast(next.stream().sorted(ORDER).toList(), weekCount, weekTotal, weekUnpriced, overdue);
+        return new Forecast(next.stream().sorted(ORDER).toList(), next.size(), weekTotal, weekUnpriced, overdue);
     }
 }

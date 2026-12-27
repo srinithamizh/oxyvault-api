@@ -8,6 +8,7 @@ import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
 import java.time.*;
+import java.util.List;
 import java.util.UUID;
 
 public record LoanRequest(
@@ -23,11 +24,13 @@ public record LoanRequest(
         @Min(1) @Max(10000) Integer contributionCount,
         @DecimalMin("0") @Digits(integer = 14, fraction = 2) BigDecimal expectedInterest,
         LocalDate maturityDate,
+        @Min(1) @Max(10000) Integer importedContributions,
+        @Size(min=1, max=10000) List<@NotNull @Positive @Digits(integer=14, fraction=2) BigDecimal> importedAmounts,
         @NotNull @Valid Movement movement
 ) {
     public record Movement(
             @NotNull UUID requestId,
-            @NotNull UUID sourceId,
+            UUID sourceId,
             UUID paymentId,
             @NotNull LocalDate date,
             @NotNull ZoneId timeZone,

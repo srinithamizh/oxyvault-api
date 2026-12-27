@@ -50,6 +50,19 @@ public class Loan {
     @Enumerated(EnumType.STRING)
     private ContributionFrequency frequency;
     private Integer contributionCount;
+    private Integer importedContributions;
+
+    @ElementCollection
+    @CollectionTable(name = "loan_imported_amounts", joinColumns = @JoinColumn(name = "loan_id"))
+    @OrderColumn(name = "installment_index")
+    @Column(name = "amount", nullable = false, precision = 16, scale = 2)
+    @org.hibernate.annotations.BatchSize(size = 32)
+    private List<BigDecimal> importedAmounts = new ArrayList<>();
+
+    // Schedules index payments after the first deposit, including imported ones.
+    public int paymentStep() {
+        return payments.size() + (importedContributions == null ? 0 : importedContributions - 1);
+    }
     private LocalDate maturityDate;
     @Column(precision = 19, scale = 2)
     private BigDecimal expectedInterest;
@@ -69,6 +82,7 @@ public class Loan {
     private List<LoanPayment> payments = new ArrayList<>();
 
     public void loadHistory() {
+        importedAmounts.size();
         installments.size();
         payments.size();
     }

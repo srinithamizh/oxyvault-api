@@ -13,6 +13,9 @@ import java.util.UUID;
 
 public interface SourceRepository extends JpaRepository<Source, UUID> {
 
+    List<in.srinithamizh.oxyvault.dto.Dashboard.Account> findByUserIdAndTypeNotAndSettledAtIsNullOrderByNameAsc(
+            UUID userId, in.srinithamizh.oxyvault.enums.SourceType excluded);
+
     List<Source> findByType(in.srinithamizh.oxyvault.enums.SourceType type);
 
     List<Source> findAllByUserIdOrderByNameAsc(UUID userId);

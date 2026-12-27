@@ -89,6 +89,19 @@ public class LoanService {
         } else if (request.firstDue() != null || request.annualRate() != null) {
             throw new ResponseStatusException(BAD_REQUEST, "A fixed schedule requires a term.");
         }
+        configureImported(loan, request);
+        if (request.importedContributions() != null) {
+            int paid = request.importedContributions();
+            loans.save(loan);
+            if (paid < loan.getContributionCount()
+                    && !loan.getFrequency().due(loan.getStartDate(), paid).isBefore(LocalDate.now(movement.timeZone()))) {
+                var method = transactions.futurePaymentMethod(userId, movement);
+                schedules.start(loan, movement.timeZone(), movement.sourceId(), method);
+            }
+            audit.record(userId, Area.FINANCE, "Imported investment", loan.getId(),
+                    loan.getName() + " · INR " + loan.getPrincipal().toPlainString());
+            return loan;
+        }
         loans.save(loan);
         boolean borrowed = loan.getDirection() == LoanDirection.CREDIT;
         String label = loan.getKind() != null ? loan.getKind().label() + " contribution"
@@ -98,6 +111,85 @@ public class LoanService {
         audit.record(userId, Area.FINANCE, loan.getKind() == null ? "Created loan" : "Created investment",
                 loan.getId(), loan.getName() + " · INR " + loan.getPrincipal().toPlainString());
         schedules.synchronize(loan, movement.timeZone(), null);
+        return loan;
+    }
+
+    private void configureImported(Loan loan, LoanRequest request) {
+        loan.getImportedAmounts().clear();
+        var amounts = request.importedAmounts();
+        if (amounts != null) {
+            if (loan.getKind() != DebitKind.CHIT || request.importedContributions() == null
+                    || amounts.size() != request.importedContributions()
+                    || amounts.stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(request.principal()) != 0) {
+                throw new ResponseStatusException(BAD_REQUEST, "Past installments must match the paid count and total.");
+            }
+            loan.getImportedAmounts().addAll(amounts);
+            loan.setFirstContribution(amounts.getFirst());
+        }
+        if (request.importedContributions() != null) {
+            int paid = request.importedContributions();
+            var kind = loan.getKind();
+            if ((kind != DebitKind.RD && kind != DebitKind.FD && kind != DebitKind.CHIT)
+                    || paid > loan.getContributionCount()) {
+                throw new ResponseStatusException(BAD_REQUEST, "Invalid number of prior contributions.");
+            }
+            // The RD input is one instalment. A variable scheme supplies the actual total.
+            var invested = kind == DebitKind.RD ? request.principal().multiply(BigDecimal.valueOf(paid)) : request.principal();
+            if (invested.precision() - invested.scale() > 17) {
+                throw new ResponseStatusException(BAD_REQUEST, "Investment total is too large.");
+            }
+            loan.setImportedContributions(paid);
+            loan.setPrincipal(invested);
+            loan.setOutstanding(invested);
+        }
+    }
+
+    public Loan editInvestment(UUID owner, UUID id, int expectedPayments, LoanRequest request) {
+        changes.mark(owner);
+        entityManager.find(User.class, owner, LockModeType.PESSIMISTIC_WRITE);
+        var loan = loans.findByIdAndUserId(id, owner)
+                .filter(l -> l.getKind() != null && l.getKind() != DebitKind.DEBIT)
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Investment not found."));
+        loan.loadHistory();
+        if (loan.getOutstanding().signum() <= 0 || loan.getPayments().size() != expectedPayments) {
+            throw new ResponseStatusException(CONFLICT, "Investment payments changed. Refresh before editing.");
+        }
+        boolean imported = loan.getImportedContributions() != null;
+        var start = request.movement().date();
+        if (loan.getKind() != request.kind() || imported != (request.importedContributions() != null)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Investment type and origin cannot change.");
+        }
+        if (!imported && (!start.equals(loan.getStartDate()) || loan.getFirstContribution().compareTo(request.principal()) != 0)) {
+            throw new ResponseStatusException(CONFLICT, "The opening transaction cannot be changed here.");
+        }
+        if (!loan.getPayments().isEmpty() && (!java.util.Objects.equals(loan.getImportedContributions(), request.importedContributions())
+                || loan.getPayments().stream().anyMatch(payment -> payment.getPaidOn().isBefore(start))
+                || (loan.getKind().fixedContribution() && loan.getFirstContribution().compareTo(request.principal()) != 0))) {
+            throw new ResponseStatusException(CONFLICT, "Keep the recorded payment dates, numbering and fixed amount.");
+        }
+        validateDate(request.movement());
+        var oldStart = loan.getStartDate();
+        var oldFrequency = loan.getFrequency();
+        var oldCount = loan.getContributionCount();
+        var oldStep = loan.paymentStep();
+        var oldMaturity = loan.getMaturityDate();
+        loan.setName(request.name().trim());
+        loan.setProvider(request.provider().trim());
+        loan.setStartDate(start);
+        configureSavings(loan, request);
+        configureImported(loan, request);
+        if (loan.paymentStep() + 1 > loan.getContributionCount()) {
+            throw new ResponseStatusException(BAD_REQUEST, "The term cannot be shorter than the paid count.");
+        }
+        if (imported) {
+            var posted = loan.getPayments().stream().map(LoanPayment::getPrincipal).reduce(BigDecimal.ZERO, BigDecimal::add);
+            loan.setPrincipal(loan.getPrincipal().add(posted));
+            loan.setOutstanding(loan.getPrincipal());
+        }
+        boolean reanchor = !oldStart.equals(start) || oldFrequency != loan.getFrequency() || oldStep != loan.paymentStep();
+        schedules.editInvestment(loan, reanchor, !oldCount.equals(loan.getContributionCount())
+                || !java.util.Objects.equals(oldMaturity, loan.getMaturityDate()));
+        audit.record(owner, Area.FINANCE, "Edited investment", id, loan.getName());
         return loan;
     }
 
@@ -192,7 +284,7 @@ public class LoanService {
     }
 
     private Loan recordSavings(Loan loan, LoanRequest.Repayment request, BigDecimal interest) {
-        int paid = 1 + loan.getPayments().size();
+        int paid = 1 + loan.paymentStep();
         boolean payout = Boolean.TRUE.equals(request.payout());
         if (request.installmentNumber() != null) throw new ResponseStatusException(BAD_REQUEST, "Unexpected EMI.");
         BigDecimal amount;
