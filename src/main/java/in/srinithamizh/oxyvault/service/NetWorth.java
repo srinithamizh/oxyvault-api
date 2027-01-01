@@ -10,6 +10,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class NetWorth {
     private final JdbcTemplate jdbc;
+    private final in.srinithamizh.oxyvault.crypto.EncryptedText.LoanName loanNames;
 
     public record Breakdown(BigDecimal investments, BigDecimal receivable, BigDecimal borrowed,
                             BigDecimal cards, BigDecimal total) {}
@@ -26,9 +27,12 @@ public class NetWorth {
         var investments = jdbc.query("""
                 select id, name, kind, outstanding, maturity_date from loans
                 where user_id=? and deleted_at is null and outstanding>0 and kind is not null
-                order by maturity_date nulls last, name, id
-                """, (rs, i) -> new Investment(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                """, (rs, i) -> new Investment(rs.getObject(1, UUID.class), loanNames.convertToEntityAttribute(rs.getString(2)), rs.getString(3),
                         rs.getBigDecimal(4), rs.getObject(5, java.time.LocalDate.class)), owner);
+        investments.sort(java.util.Comparator.comparing(Investment::maturityDate,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparing(Investment::name, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                .thenComparing(Investment::id));
         return new Details(balances.liquid(), balances.netWorth(), investments, balances.financeRevision());
     }
 

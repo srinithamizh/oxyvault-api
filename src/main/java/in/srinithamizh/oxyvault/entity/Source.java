@@ -28,7 +28,8 @@ public class Source {
     @Column(nullable = false, length = 20)
     private SourceType type;
 
-    @Column(nullable = false, length = 100)
+    @Convert(converter = EncryptedText.SourceName.class)
+    @Column(nullable = false, columnDefinition = "text")
     private String name;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)

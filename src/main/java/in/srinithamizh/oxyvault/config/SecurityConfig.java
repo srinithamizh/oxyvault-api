@@ -79,7 +79,7 @@ public class SecurityConfig {
                         .requestMatchers(
                                 "/health",
                                 "/changes/ws", // The handshake interceptor authenticates browser connections.
-                                "/auth/register",
+                                "/auth/register", "/auth/reset-password",
                                 "/auth/login",
                                 "/auth/validate-username",
                                 "/error"
@@ -110,7 +110,7 @@ public class SecurityConfig {
         ));
 
         configuration.setAllowedHeaders(List.of(
-                "Authorization", "X-OxyVault-Client", "X-OxyVault-User",
+                "X-OxyVault-Code", "Authorization", "X-OxyVault-Client", "X-OxyVault-User",
                 "Content-Type"
         ));
 

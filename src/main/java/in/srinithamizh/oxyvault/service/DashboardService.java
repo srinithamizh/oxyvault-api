@@ -26,6 +26,7 @@ import java.util.UUID;
 public class DashboardService {
     private final TransactionRepository transactions;
     private final JdbcTemplate jdbc;
+    private final in.srinithamizh.oxyvault.crypto.EncryptedText.LoanName loanNames;
     private final BudgetProgress budgets;
     private final in.srinithamizh.oxyvault.repository.SourceRepository sources;
 
@@ -71,8 +72,9 @@ public class DashboardService {
                 """, (rs, i) -> new GoalSnapshot(rs.getString(1), rs.getString(2) == null ? null :
                         new Dashboard.Milestone(rs.getString(2), rs.getBigDecimal(3).movePointRight(2)
                                 .divide(rs.getBigDecimal(4),0,RoundingMode.DOWN).intValueExact())), userId);
-        var accounts = sources.findByUserIdAndTypeNotAndSettledAtIsNullOrderByNameAsc(userId,
-                in.srinithamizh.oxyvault.enums.SourceType.LOAN);
+        var accounts = sources.findByUserIdAndTypeNotAndSettledAtIsNull(userId,
+                in.srinithamizh.oxyvault.enums.SourceType.LOAN).stream()
+                .sorted(Comparator.comparing(Dashboard.Account::name)).toList();
         var alerts = budgets.forMonth(userId, start, zone).stream().map(row -> {
             var limit = row.amount().add(row.carried());
             var percent = row.spent().movePointRight(2).divide(limit, 0, RoundingMode.DOWN);
@@ -83,7 +85,7 @@ public class DashboardService {
                 select name, maturity_date from loans
                 where user_id=? and deleted_at is null and outstanding>0 and kind in ('FD','RD')
                 and maturity_date between ? and ? order by maturity_date, id limit 1
-                """, (rs, i) -> new Dashboard.Maturity(rs.getString(1),rs.getObject(2,LocalDate.class)),
+                """, (rs, i) -> new Dashboard.Maturity(loanNames.convertToEntityAttribute(rs.getString(1)),rs.getObject(2,LocalDate.class)),
                 userId,today,today.plusDays(30)).stream().findFirst().orElse(null);
         var summary = new Dashboard.Summary(received, spent, saved, rate, previousThrough,
                 previous.getIncome(), previous.getExpense(), snapshot.goal(), maturity);

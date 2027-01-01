@@ -34,6 +34,7 @@ public class AuthService {
     private final FieldCipher cipher;
     private final UserRepository userRepository;
     private final AccountChanges accountChanges;
+    private final DefaultCategories defaultCategories;
 
     private final PasswordEncoder passwordEncoder;
 
@@ -63,10 +64,12 @@ public class AuthService {
                 .emailLookup(cipher.emailLookup(email))
                 .password(passwordEncoder.encode(request.password()))
                 .role(Role.USER)
+                .categoriesInitialized(true)
                 .build();
 
         try {
             userRepository.saveAndFlush(user);
+            defaultCategories.createForNewUser(user.getId());
             accountChanges.directoryChanged(null);
             audit.registered(user.getId());
             log.info("Registered user id={}", user.getId());
@@ -99,7 +102,7 @@ public class AuthService {
 
         audit.signIn(principal.getId(), true);
         log.info("Successful login for user id={}", principal.getId());
-        return new AuthResponse(jwtService.generateToken(principal));
+        return new AuthResponse(jwtService.generateToken(principal), principal.getProfile());
     }
 
     public boolean isUsernameExists(String username) {

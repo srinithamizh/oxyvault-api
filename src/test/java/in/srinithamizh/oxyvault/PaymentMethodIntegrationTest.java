@@ -36,7 +36,7 @@ class PaymentMethodIntegrationTest {
         String registrationBody = """
                 {"firstName":"Test","lastName":"User","username":"%s","email":"%s@example.com","password":"%s"}
                 """.formatted(username, username, PASSWORD);
-        mockMvc.perform(post("/auth/register")
+        mockMvc.perform(post("/auth/register").header("X-OxyVault-Code", "TestOnly1234567890AB")
                         .contentType(APPLICATION_JSON)
                         .content(registrationBody))
                 .andExpect(status().isCreated());
@@ -44,7 +44,7 @@ class PaymentMethodIntegrationTest {
         String loginBody = """
                 {"identifier":"%s","password":"%s"}
                 """.formatted(username, PASSWORD);
-        String response = mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
+        String response = mockMvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web")
                         .contentType(APPLICATION_JSON)
                         .content(loginBody))
                 .andExpect(status().isOk())

@@ -30,6 +30,39 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 class AuthIntegrationTest {
 
+    @Test
+    void rejectsMissingAndIncorrectSecurityCodesBeforeProcessing() throws Exception {
+        for (String path : java.util.List.of("/auth/login", "/auth/register", "/auth/reset-password")) {
+            mockMvc.perform(post(path).header("X-OxyVault-Client", "web")).andExpect(status().isForbidden());
+            mockMvc.perform(post(path).header("X-OxyVault-Client", "web").header("X-OxyVault-Code", "wrong"))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(get("/auth/validate-username").param("username", "alice")).andExpect(status().isForbidden());
+    }
+
+    private ResultActions recovery(String path, String body) throws Exception {
+        return mockMvc.perform(post("/auth/" + path).header("X-OxyVault-Code", "TestOnly1234567890AB")
+                .header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON).content(body));
+    }
+
+    @Test
+    void sharedCodeResetRevokesSessions() throws Exception {
+        String username = uniqueName();
+        register("Alice", "Example", username, PASSWORD).andExpect(status().isCreated());
+        String token = loginAndGetToken(username, PASSWORD);
+        String email = username + "@example.com";
+        String body = """
+                {"email":"%s","password":"New!Pass123"}
+                """.formatted(email);
+        recovery("reset-password", body.replace(email, "unknown@example.com")).andExpect(status().isBadRequest());
+        recovery("reset-password", body.replace("New!Pass123", "weak")).andExpect(status().isBadRequest());
+        recovery("reset-password", body).andExpect(status().isNoContent());
+        recovery("reset-password", body).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/profile").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+        attemptLogin(username, PASSWORD).andExpect(status().isUnauthorized());
+        attemptLogin(username, "New!Pass123").andExpect(status().isOk());
+    }
+
     private static final String PASSWORD = "Str0ng!Pass";
 
     @Autowired
@@ -70,7 +103,7 @@ class AuthIntegrationTest {
                 {"firstName":"%s","lastName":"%s","username":"%s","email":"%s@example.com","password":"%s"}
                 """.formatted(firstName, lastName, username, username, password);
 
-        return mockMvc.perform(post("/auth/register").contentType(APPLICATION_JSON).content(body));
+        return mockMvc.perform(post("/auth/register").header("X-OxyVault-Code", "TestOnly1234567890AB").contentType(APPLICATION_JSON).content(body));
     }
 
     private ResultActions attemptLogin(String identifier, String password) throws Exception {
@@ -78,7 +111,7 @@ class AuthIntegrationTest {
                 {"identifier":"%s","password":"%s"}
                 """.formatted(identifier, password);
 
-        return mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON).content(body));
+        return mockMvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON).content(body));
     }
 
     private String loginAndGetToken(String identifier, String password) throws Exception {
@@ -113,6 +146,26 @@ class AuthIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.username").exists())
                 .andExpect(jsonPath("$.errors.password").exists());
+    }
+
+    @Test
+    void loginCanIncludeSessionProfileWithoutExposingCredentials() throws Exception {
+        String username = uniqueName();
+        register("Alice", "Example", username, PASSWORD).andExpect(status().isCreated());
+        jdbc.update("update users set theme_mode='dark', accent='rose', account_revision=8 where username=?", username);
+        mockMvc.perform(post("/auth/login").param("includeProfile", "true")
+                .header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web")
+                .contentType(APPLICATION_JSON).content("""
+                        {"identifier":"%s","password":"%s"}
+                        """.formatted(username, PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value(username))
+                .andExpect(jsonPath("$.name").value("Alice Example"))
+                .andExpect(jsonPath("$.mode").value("dark"))
+                .andExpect(jsonPath("$.accent").value("rose"))
+                .andExpect(jsonPath("$.revision").value("0.8"))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.accessToken").doesNotExist());
     }
 
     @Test
@@ -163,7 +216,7 @@ class AuthIntegrationTest {
         String username = uniqueName();
         register(firstname, lastname, username, PASSWORD).andExpect(status().isCreated());
 
-        mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
+        mockMvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web")
                         .header("Authorization", "Bearer not-a-valid-token")
                         .contentType(APPLICATION_JSON)
                         .content("{\"identifier\":\"" + username + "\",\"password\":\"" + PASSWORD + "\"}"))
@@ -310,7 +363,7 @@ class AuthIntegrationTest {
     void browserSessionRequiresCsrfHeaderAndRevokesOnLogout() throws Exception {
         String name = uniqueName();
         register("Jane", "Smith", name, PASSWORD).andExpect(status().isCreated());
-        mockMvc.perform(post("/auth/login")).andExpect(status().isForbidden());
+        mockMvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB")).andExpect(status().isForbidden());
         var response = attemptLogin(name, PASSWORD).andExpect(status().isOk()).andReturn().getResponse();
         var cookie = response.getCookie("oxyvault-session");
         org.junit.jupiter.api.Assertions.assertTrue(cookie.isHttpOnly());

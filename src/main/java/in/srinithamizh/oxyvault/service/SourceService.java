@@ -38,8 +38,9 @@ public class SourceService {
 
     @Transactional(readOnly = true)
     public List<SourceResponse> getSources(UUID userId, boolean includeArchived) {
-        return sourceRepository.findAllByUserIdOrderByNameAsc(userId).stream()
+        return sourceRepository.findAllByUserId(userId).stream()
                 .filter(source -> includeArchived || source.getType() != SourceType.LOAN)
+                .sorted(java.util.Comparator.comparing(Source::getName))
                 .map(SourceService::toResponse)
                 .toList();
     }

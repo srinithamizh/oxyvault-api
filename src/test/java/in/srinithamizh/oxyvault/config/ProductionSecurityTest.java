@@ -56,7 +56,7 @@ class ProductionSecurityTest {
             boolean write = path.equals("/auth/login") || path.equals("/auth/register");
             int limit = path.equals("/auth/login") ? 10 : path.equals("/auth/register") ? 5 : 2;
             for (int i = 0; i <= limit; i++) {
-                var result = mvc.perform((write ? post(path).header("X-OxyVault-Client", "web") : get(path)).secure(true)
+                var result = mvc.perform((write ? post(path).header("X-OxyVault-Client", "web") : get(path)).header("X-OxyVault-Code", "TestOnly1234567890AB").secure(true)
                         .header("X-Forwarded-For", "192.0.2." + i));
                 if (i < limit) result.andExpect(status().isBadRequest());
                 else result.andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
@@ -71,7 +71,7 @@ class ProductionSecurityTest {
         String prefix = "test" + UUID.randomUUID().toString().substring(0, 8);
         for (int i = 0; i <= 5; i++) {
             String name = prefix + i;
-            var result = mvc.perform(post("/auth/register").secure(true)
+            var result = mvc.perform(post("/auth/register").header("X-OxyVault-Code", "TestOnly1234567890AB").secure(true)
                     .with(request -> { request.setRemoteAddr("192.0.2.70"); return request; })
                     .contentType("application/json").content("""
                         {"firstName":"Test","lastName":"User","username":"%s",
@@ -81,7 +81,7 @@ class ProductionSecurityTest {
             else result.andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
         }
         for (int i = 0; i <= 10; i++) {
-            var result = mvc.perform(post("/auth/login").header("X-OxyVault-Client", "web").secure(true)
+            var result = mvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web").secure(true)
                     .with(request -> { request.setRemoteAddr("192.0.2.70"); return request; })
                     .contentType("application/json").content("""
                         {"identifier":"%s0","password":"Str0ng!Pass"}

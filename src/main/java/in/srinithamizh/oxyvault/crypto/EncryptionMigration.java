@@ -43,6 +43,16 @@ final class EncryptionMigration implements HibernatePropertiesCustomizer {
                     c -> "PostgreSQL".equals(c.getMetaData().getDatabaseProductName())))) {
                 jdbc.execute("select pg_advisory_xact_lock(754329801)");
             }
+            boolean vault = exists("vault_keys");
+            if (vault || cipher.usesVault()) {
+                if (!cipher.usesVault() || !vault || exists("field_encryption") || migrate) {
+                    throw new IllegalStateException("Verify VAULT_COMPATIBILITY and database format. Do not backfill an encrypted vault.");
+                }
+                verifyVault();
+                properties.put("hibernate.hbm2ddl.auto", "validate");
+                properties.put("hibernate.physical_naming_strategy", new VaultNaming());
+                return;
+            }
             if (exists("field_encryption")) {
                 String check = jdbc.queryForObject("select key_check from field_encryption where version = 1", String.class);
                 if (!"verified".equals(cipher.decrypt("field_encryption.key_check", check))) {
@@ -64,6 +74,21 @@ final class EncryptionMigration implements HibernatePropertiesCustomizer {
             jdbc.execute("create table field_encryption (version integer primary key, key_check text not null)");
             jdbc.update("insert into field_encryption values (1, ?)", cipher.encrypt("field_encryption.key_check", "verified"));
         });
+    }
+
+    private void verifyVault() {
+        var expected = cipher.emailLookup("vault-key-check");
+        boolean active = false;
+        for (var row : jdbc.queryForList("select version_id, proof from vault_keys")) {
+            String version = (String) row.get("version_id");
+            String proof = (String) row.get("proof");
+            if (!proof.startsWith("ov1:" + version + ":")
+                    || !expected.equals(cipher.decrypt("vault_keys." + version, proof))) {
+                throw new IllegalStateException("Incorrect vault keys");
+            }
+            active |= version.equals(cipher.activeVersion());
+        }
+        if (!active) throw new IllegalStateException("Missing proof for active vault key");
     }
 
     private boolean exists(String table) {

@@ -2,6 +2,7 @@ package in.srinithamizh.oxyvault.schedule;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import lombok.Getter;
 import java.time.Instant;
 import java.util.UUID;
@@ -14,6 +15,8 @@ class PostingEvent {
     @JsonIgnore UUID ownerId;
     UUID scheduleId;
     UUID runId;
+    @Convert(converter = EncryptedText.EventName.class)
+    @Column(columnDefinition = "text")
     String name;
     Instant due;
     Instant recorded;

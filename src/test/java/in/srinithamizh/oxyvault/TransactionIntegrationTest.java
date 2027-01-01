@@ -137,7 +137,7 @@ class TransactionIntegrationTest {
         String owner = "Bearer " + registerAndLogin(name);
         String other = "Bearer " + registerAndLogin(uniqueName());
         mockMvc.perform(get("/audit-logs")).andExpect(status().isUnauthorized());
-        mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON)
+        mockMvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web").contentType(APPLICATION_JSON)
                 .content("{\"identifier\":\"" + name + "\",\"password\":\"Wrong!Pass123\"}"))
                 .andExpect(status().isUnauthorized());
         String response = mockMvc.perform(get("/audit-logs").header("Authorization", owner)
@@ -165,7 +165,7 @@ class TransactionIntegrationTest {
     }
 
     private String registerAndLogin(String username) throws Exception {
-        mockMvc.perform(post("/auth/register")
+        mockMvc.perform(post("/auth/register").header("X-OxyVault-Code", "TestOnly1234567890AB")
                         .contentType(APPLICATION_JSON)
                         .content("""
                                 {"firstName":"Test","lastName":"User","username":"%s",
@@ -177,7 +177,7 @@ class TransactionIntegrationTest {
     }
 
     private String loginDevice(String username) throws Exception {
-        return mockMvc.perform(post("/auth/login").header("X-OxyVault-Client", "web")
+        return mockMvc.perform(post("/auth/login").header("X-OxyVault-Code", "TestOnly1234567890AB").header("X-OxyVault-Client", "web")
                         .contentType(APPLICATION_JSON)
                         .content("""
                                 {"identifier":"%s","password":"%s"}

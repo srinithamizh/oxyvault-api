@@ -45,4 +45,29 @@ class EncryptionTest {
         var other = new FieldCipher(Base64.getEncoder().encodeToString("a".repeat(32).getBytes()));
         assertThrows(IllegalStateException.class, () -> new EncryptionMigration(db, other, true).customize(null));
     }
+
+    @Test
+    void preservesExistingVaultFormatAndRejectsMismatchedSettings() {
+        String key = Base64.getEncoder().encodeToString(new byte[32]);
+        String lookup = Base64.getEncoder().encodeToString("z".repeat(32).getBytes());
+        var vault = new FieldCipher("", true, "v1", "v1:" + key, lookup);
+        var db = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
+        var jdbc = new JdbcTemplate(db);
+        jdbc.execute("create table vault_keys(version_id varchar(32) primary key, proof text not null)");
+        jdbc.update("insert into vault_keys values ('v1', ?)", vault.encrypt("vault_keys.v1", vault.emailLookup("vault-key-check")));
+        var props = new java.util.HashMap<String, Object>();
+        new EncryptionMigration(db, vault, false).customize(props);
+        assertInstanceOf(VaultNaming.class, props.get("hibernate.physical_naming_strategy"));
+        assertEquals("validate", props.get("hibernate.hbm2ddl.auto"));
+        var name = new EncryptedText.LoanName(vault);
+        String stored = name.convertToDatabaseColumn("Loan");
+        assertTrue(stored.startsWith("ov1:v1:"));
+        assertEquals("Loan", name.convertToEntityAttribute(stored));
+        assertEquals("Loan", new EncryptedText.LoanName(cipher).convertToDatabaseColumn("Loan"));
+        assertEquals(64, vault.emailLookup("alice@example.org").length());
+        var wrong = new FieldCipher("", true, "v1", "v1:" + key, key);
+        assertThrows(IllegalStateException.class, () -> new EncryptionMigration(db, wrong, false).customize(props));
+        assertThrows(IllegalStateException.class, () -> new EncryptionMigration(db, vault, true).customize(props));
+        assertThrows(IllegalStateException.class, () -> new EncryptionMigration(db, cipher, true).customize(props));
+    }
 }

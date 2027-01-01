@@ -24,6 +24,12 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmailLookup(String emailLookup);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<User> findForUpdateByEmailLookup(String emailLookup);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<User> findForUpdateByUsername(String username);
+
     boolean existsByUsername(String username);
 
     boolean existsByEmailLookup(String emailLookup);

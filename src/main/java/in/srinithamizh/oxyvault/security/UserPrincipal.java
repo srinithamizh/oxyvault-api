@@ -1,6 +1,7 @@
 package in.srinithamizh.oxyvault.security;
 
 import in.srinithamizh.oxyvault.entity.User;
+import in.srinithamizh.oxyvault.dto.SessionProfile;
 import in.srinithamizh.oxyvault.enums.Role;
 import lombok.Getter;
 import org.springframework.security.core.GrantedAuthority;
@@ -25,6 +26,8 @@ public final class UserPrincipal implements UserDetails {
 
     @Getter
     private final UUID id;
+    @Getter
+    private transient SessionProfile profile;
     private final String username;
     private final String password;
     @Getter
@@ -57,7 +60,7 @@ public final class UserPrincipal implements UserDetails {
     }
 
     public static UserPrincipal from(User user) {
-        return new UserPrincipal(
+        var principal = new UserPrincipal(
                 user.getUsername(),
                 user.getPassword(),
                 user.getRole(),
@@ -67,6 +70,8 @@ public final class UserPrincipal implements UserDetails {
                 user.getLastName(),
                 user.getEmail()
         );
+        principal.profile = SessionProfile.from(user);
+        return principal;
     }
 
     @Override

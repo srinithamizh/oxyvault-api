@@ -25,6 +25,7 @@ import static in.srinithamizh.oxyvault.schedule.Schedule.Action.*;
 public class AvailabilityController {
     private final NetWorth wealth;
     private final JdbcTemplate jdbc;
+    private final in.srinithamizh.oxyvault.crypto.EncryptedText.LoanName loanNames;
     private final ScheduleRepository schedules;
     private final LoanRepository loans;
 
@@ -75,7 +76,7 @@ public class AvailabilityController {
                 where l.user_id=? and l.deleted_at is null and l.direction='CREDIT' and l.outstanding>0
                 and i.paid_on is null and i.due_date<=?
                 """, rs -> {
-            window.add(rs.getObject(1,LocalDate.class), rs.getString(2), PaymentWindow.Kind.EMI, rs.getBigDecimal(3));
+            window.add(rs.getObject(1,LocalDate.class), loanNames.convertToEntityAttribute(rs.getString(2)), PaymentWindow.Kind.EMI, rs.getBigDecimal(3));
         }, owner, horizon);
         var due = schedules.dueForSpending(owner, Set.of(EXPENSE, REPAYMENT, CONTRIBUTION));
         var ids = due.stream().map(s -> s.plan.loanId()).filter(Objects::nonNull).collect(Collectors.toSet());

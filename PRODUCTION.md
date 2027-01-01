@@ -21,7 +21,7 @@ inject environment variables with the same names through its secret bindings.
 | --- | --- |
 | `/run/secrets/JWT_SECRET_KEY` | Generate at least 32 random bytes with a secure generator and store the Base64 text without a trailing newline. Share the same value across API replicas. |
 | `/run/secrets/POSTGRES_PASSWORD` | Password for the application's PostgreSQL role |
-| `/run/secrets/DATA_ENCRYPTION_KEY` | Base64 encoding of exactly 32 random bytes, separate from the JWT key. Generate once per database with `openssl rand -base64 32`. |
+| `/run/secrets/DATA_ENCRYPTION_KEY` | For the current field encryption format only. Base64 encoding of exactly 32 random bytes, separate from the JWT key. Generate once per database with `openssl rand -base64 32`. |
 
 The signing key uses its literal text as key material. Keep existing key text
 unchanged when moving it into the secret store. For rotation, update the secret
@@ -61,7 +61,37 @@ clients, cold starts and sustained usage can still consume the free allowance.
 
 ## Selective database encryption
 
-Every environment needs `DATA_ENCRYPTION_KEY`. Use a separate key in the local
+Before deployment, check the target database metadata and restore a backup
+to an isolated database for rehearsal. Set the same random 20–128 character
+alphanumeric `AUTH_SECURITY_CODE` in the UI build and the API runtime.
+Anyone with this shared code and an account email can reset that password,
+including administrator passwords. Redact the `X-OxyVault-Code` request header.
+
+### Existing versioned vaults
+
+If the database contains `vault_keys` and `users.email_index`, set
+`VAULT_COMPATIBILITY=true` and provide the original `VAULT_ACTIVE`,
+`VAULT_KEYS` and `VAULT_LOOKUP` secrets (Spring properties `vault.active`,
+`vault.keys` and `vault.lookup`). Preserve all key versions. Leave
+`DATA_ENCRYPTION_MIGRATE` unset. The API checks stored key proofs and validates
+the schema without rewriting encrypted data. It preserves encryption of account,
+loan and schedule names, transfer labels and loan payment account names.
+
+Check for pending application migrations before startup. For the December
+schema missing imported investment amounts, apply
+[existing investments](db/migrations/20261231_existing_investments.sql) and
+[imported installments](db/migrations/20270101_imported_installments.sql)
+in order in one transaction. Verify email lookup, sign-in and financial views
+on the rehearsal copy. Stop old writers before switching. Keep the original
+database and keys together for rollback. Skip the plaintext rollout below.
+
+### Current field encryption format
+
+A database with `field_encryption` and `users.email_lookup` requires its existing
+`DATA_ENCRYPTION_KEY`. Leave `VAULT_COMPATIBILITY` disabled and skip the first
+rollout. If metadata is mixed or missing on encrypted data, stop and restore it.
+
+For a new database, use a separate `DATA_ENCRYPTION_KEY` in the local
 ignored `.env`. For Cloud Run, bind a pinned Secret Manager version to that
 environment variable on every replica. Back up the key separately from the
 database. Losing it makes encrypted records unreadable. Changing the secret
@@ -277,3 +307,14 @@ creates ordinary transactions and can duplicate existing entries. Ensure the
 destination has matching sources, payment methods, categories and sufficient
 balances. Spreadsheet formula prefixes are neutralized, control characters
 replaced with spaces and angle brackets rendered as full-width characters.
+
+## Default categories
+
+Before deploying this version to an existing database, apply
+[the default categories migration](db/migrations/20270101_default_categories.sql).
+This adds a flag to each user. On startup, the API locks uninitialized accounts,
+adds missing categories and marks the accounts initialized in one transaction.
+Matching ignores letter case and surrounding whitespace within each type.
+Existing categories retain their IDs, names and references. Each signup gets
+10 income categories and 24 expense categories in the registration transaction.
+Keep the flag set when users rename or delete defaults.

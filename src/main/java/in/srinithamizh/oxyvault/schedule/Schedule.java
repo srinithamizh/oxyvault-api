@@ -2,6 +2,7 @@ package in.srinithamizh.oxyvault.schedule;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import in.srinithamizh.oxyvault.crypto.EncryptedText;
 import jakarta.validation.constraints.*;
 import lombok.Getter;
 import java.math.BigDecimal;
@@ -19,6 +20,8 @@ public class Schedule {
 
     @Embeddable
     public record Plan(
+        @Convert(converter = EncryptedText.ScheduleName.class)
+        @Column(columnDefinition = "text")
         @NotBlank @Size(max=100) String name,
         @NotNull @Enumerated(EnumType.STRING) Action action,
         @NotNull UUID sourceId, UUID paymentId, UUID categoryId, UUID loanId,

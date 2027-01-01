@@ -29,6 +29,8 @@ public class Loan {
     private UUID legacySourceId;
     @Enumerated(EnumType.STRING) @Column(nullable = false)
     private LoanDirection direction;
+    @Convert(converter = EncryptedText.LoanName.class)
+    @Column(columnDefinition = "text")
     private String name;
     @Convert(converter = EncryptedText.LoanProvider.class)
     @Column(name = "provider", columnDefinition = "text")

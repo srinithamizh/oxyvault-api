@@ -38,7 +38,7 @@ public class User {
     private String email;
 
     @JsonIgnore
-    @Column(nullable = false, unique = true, length = 44)
+    @Column(nullable = false, unique = true, length = 64)
     private String emailLookup;
 
     @JsonIgnore
@@ -53,6 +53,10 @@ public class User {
     @Column(name = "finance_revision", columnDefinition = "bigint default 0", nullable = false,
             insertable = false, updatable = false)
     private long financeRevision;
+
+    @JsonIgnore
+    @Column(name = "categories_initialized", columnDefinition = "boolean default false", nullable = false, updatable = false)
+    private boolean categoriesInitialized;
 
     @JsonIgnore
     @Column(name = "account_revision", columnDefinition = "bigint default 0", nullable = false,

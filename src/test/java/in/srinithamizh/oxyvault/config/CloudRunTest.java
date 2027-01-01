@@ -38,14 +38,14 @@ class CloudRunTest {
         String origin = "https://ui.example.test";
         var discard = HttpResponse.BodyHandlers.discarding();
         try (var client = HttpClient.newHttpClient()) {
-            var registration = HttpRequest.newBuilder(URI.create(base + "/auth/register"))
+            var registration = HttpRequest.newBuilder(URI.create(base + "/auth/register")).header("X-OxyVault-Code", "TestOnly1234567890AB")
                     .header("Origin", origin).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString("""
                             {"firstName":"Alice","lastName":"Smith","username":"alicecloud",
                              "email":"alice@example.org","password":"Str0ng!Pass"}
                             """)).build();
             assertEquals(201, client.send(registration, discard).statusCode());
-            var login = HttpRequest.newBuilder(URI.create(base + "/auth/login"))
+            var login = HttpRequest.newBuilder(URI.create(base + "/auth/login")).header("X-OxyVault-Code", "TestOnly1234567890AB")
                     .header("Origin", origin).header("Content-Type", "application/json")
                     .header("X-OxyVault-Client", "web")
                     .POST(HttpRequest.BodyPublishers.ofString("""

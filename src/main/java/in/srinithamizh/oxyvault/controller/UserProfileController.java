@@ -1,6 +1,6 @@
 package in.srinithamizh.oxyvault.controller;
 
-import in.srinithamizh.oxyvault.dto.UserProfile;
+import in.srinithamizh.oxyvault.dto.SessionProfile;
 import in.srinithamizh.oxyvault.service.UserProfileService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -14,7 +14,7 @@ public class UserProfileController {
     private final UserProfileService userProfileService;
 
     @GetMapping("/profile")
-    public ResponseEntity<UserProfile> getCurrentUser(Authentication authentication) {
+    public ResponseEntity<SessionProfile> getCurrentUser(Authentication authentication) {
 
         return ResponseEntity.ok(userProfileService.getUserProfile(authentication.getName()));
     }
